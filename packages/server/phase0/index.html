@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ton-Test</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { font: 16px/1.5 system-ui, sans-serif; margin: 0; padding: 20px; }
+      button { font: inherit; padding: 10px 18px; border-radius: 8px; border: 1px solid; background: none; color: inherit; cursor: pointer; }
+      pre { font-size: 13px; white-space: pre-wrap; opacity: 0.8; }
+    </style>
+  </head>
+  <body>
+    <p id="satz">Hallo, ich bin dein Lernbegleiter. Wenn du das hörst, funktioniert der Ton.</p>
+    <button id="los">Vorlesen</button>
+    <pre id="protokoll" aria-live="polite"></pre>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

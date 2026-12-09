@@ -1,0 +1,25 @@
+{
+  "name": "@lernbegleiter/desktop",
+  "productName": "Lernbegleiter",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Der Lernbegleiter als Desktop-App: Claude (über Claude Code und dein Abo) erklärt, der Player zeichnet und spricht.",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && vite build -c vite.main.config.ts && node scripts/build-preload.mjs && vite build -c vite.renderer.config.ts",
+    "start": "electron .",
+    "package": "node scripts/package.mjs",
+    "web": "node dist/web.cjs"
+  },
+  "dependencies": {
+    "@lernbegleiter/player": "0.1.0",
+    "@lernbegleiter/server": "0.1.0",
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "@types/node": "^24.0.0",
+    "electron": "^45.5.0",
+    "playwright-core": "^1.65.1"
+  }
+}

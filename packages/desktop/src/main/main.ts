@@ -1,0 +1,99 @@
+/** Der Hauptprozess der Desktop-App: Fenster, Claude im Hintergrund und der Lernbegleiter-Server. */
+import { join } from "node:path";
+import { app, BrowserWindow, ipcMain, Menu, session, shell } from "electron";
+import { LernbegleiterCore } from "./core.js";
+
+// Für Tests: eigener Datenordner, damit nichts vom echten Profil berührt wird.
+if (process.env.LERNBEGLEITER_USERDATA) app.setPath("userData", process.env.LERNBEGLEITER_USERDATA);
+app.setName("Lernbegleiter");
+
+if (!app.requestSingleInstanceLock()) app.quit();
+
+let win: BrowserWindow | null = null;
+let core: LernbegleiterCore | null = null;
+
+const send = (channel: string, ...args: unknown[]) => {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
+};
+
+async function boot(): Promise<void> {
+  Menu.setApplicationMenu(null);
+  // Der Player braucht keine Kamera, kein Mikrofon, nichts dergleichen.
+  session.defaultSession.setPermissionRequestHandler((_wc, _permission, done) => done(false));
+
+  const c = await LernbegleiterCore.create({
+    dataDir: app.getPath("userData"),
+    ...(process.env.LERNBEGLEITER_MODEL ? { model: process.env.LERNBEGLEITER_MODEL } : {}),
+    out: (m) => {
+      if (m.kind === "chat") send("chat:event", m.event);
+      else if (m.kind === "show") send("player:show", m.scene);
+      else send("player:command", m.playerId, m.command);
+    },
+  });
+  core = c;
+
+  ipcMain.handle("chat:send", (_e, text: unknown, shown: unknown) => c.send(text, shown));
+  ipcMain.handle("chat:reset", () => c.reset());
+  ipcMain.handle("chats:current", () => c.currentChat());
+  ipcMain.handle("chats:list", () => c.listChats());
+  ipcMain.handle("chats:open", (_e, id: unknown) => c.openChat(id));
+  ipcMain.handle("chats:new", () => c.newChat());
+  ipcMain.handle("chats:delete", (_e, id: unknown) => c.deleteChat(id));
+  ipcMain.handle("player:restore", (_e, playerId: unknown, scene: unknown) => c.restoreScene(playerId, scene));
+  ipcMain.on("player:report", (_e, playerId: unknown, state: unknown, question: unknown) => c.report(playerId, state, question));
+  ipcMain.on("open:external", (_e, url: unknown) => {
+    if (typeof url === "string" && /^https:\/\//.test(url)) void shell.openExternal(url);
+  });
+
+  createWindow();
+}
+
+function createWindow(): void {
+  win = new BrowserWindow({
+    width: 1280,
+    height: 860,
+    minWidth: 420,
+    minHeight: 560,
+    title: "Lernbegleiter",
+    backgroundColor: "#eef1f2",
+    show: false,
+    webPreferences: {
+      preload: join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      spellcheck: false,
+      // Die Erklärung soll nach der Frage sofort sprechen dürfen.
+      autoplayPolicy: "no-user-gesture-required",
+    },
+  });
+  win.once("ready-to-show", () => win?.show());
+  // Nichts darf das Fenster woandershin führen; Links öffnen im Browser.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\//.test(url)) void shell.openExternal(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (e) => e.preventDefault());
+  win.webContents.once("did-finish-load", () => core?.start());
+  void win.loadFile(join(__dirname, "renderer", "index.html"), { query: process.env.LERNBEGLEITER_MUTED ? { stumm: "1" } : {} });
+  win.on("closed", () => {
+    win = null;
+  });
+}
+
+app.on("second-instance", () => {
+  if (win) {
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  }
+});
+
+app.whenReady().then(boot, (error) => {
+  console.error(error);
+  app.quit();
+});
+
+app.on("window-all-closed", () => app.quit());
+app.on("before-quit", () => {
+  void core?.close();
+});

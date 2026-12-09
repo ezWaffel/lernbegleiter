@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lernbegleiter - Player ausprobieren</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Lernbegleiter</h1>
+      <p>Der Player ohne Claude. Such dir ein Thema aus, starte die Erklärung und unterbrich sie.</p>
+    </header>
+    <nav id="examples" aria-label="Beispiele"></nav>
+    <main id="player"></main>
+    <section class="try" aria-label="Unterbrechen ausprobieren">
+      <div>
+        <p class="q">Beispiel-Nachfrage: <strong id="question"></strong></p>
+      </div>
+      <button id="insert" type="button">Schritte einschieben</button>
+    </section>
+    <details id="editor">
+      <summary>Szene als JSON bearbeiten</summary>
+      <label for="json">Die Szene. Ändere sie und lade sie neu.</label>
+      <textarea id="json" spellcheck="false"></textarea>
+      <div class="row">
+        <button id="load" type="button" aria-label="Szene laden">Szene laden</button>
+        <label class="pick">Darstellung
+          <select id="theme">
+            <option value="auto">wie das System</option>
+            <option value="light">hell</option>
+            <option value="dark">dunkel</option>
+          </select>
+        </label>
+      </div>
+      <p id="error" role="alert"></p>
+      <ul id="warnings" aria-label="Warnungen"></ul>
+    </details>
+    <footer>Alles läuft auf deinem Gerät. Diese Seite lädt nichts nach und speichert nichts.</footer>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

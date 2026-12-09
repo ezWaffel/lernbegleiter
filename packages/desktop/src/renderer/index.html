@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <!-- Netzwerk nur für die wählbaren Stimmen: Thorsten (jsdelivr, cdnjs, huggingface) und ElevenLabs. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob:; connect-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://huggingface.co https://*.hf.co https://api.elevenlabs.io; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data: blob:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lernbegleiter</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <h1>Lernbegleiter</h1>
+      <span class="state" id="state" role="status" aria-live="polite"><i></i><span>Claude startet …</span></span>
+      <button type="button" class="quiet" id="historyButton" aria-expanded="false" aria-controls="history">Verlauf</button>
+      <button type="button" class="quiet" id="reset">Neues Gespräch</button>
+    </header>
+    <div class="layout">
+      <section class="chat" aria-label="Gespräch mit Claude">
+        <ol class="messages" id="messages" aria-live="polite"></ol>
+        <div class="history" id="history" hidden>
+          <div class="history-head">
+            <h2>Frühere Gespräche</h2>
+            <button type="button" class="link" id="historyClose">Zurück zum Chat</button>
+          </div>
+          <ul id="historyList"></ul>
+        </div>
+        <form class="compose" id="compose">
+          <label class="sr" for="input">Nachricht an Claude</label>
+          <textarea id="input" rows="2" placeholder="Was möchtest du verstehen? Zum Beispiel: Erklär mir Bubblesort." maxlength="4000"></textarea>
+          <button type="submit" id="sendButton" aria-label="Senden" title="Senden (Enter)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z" /></svg>
+          </button>
+        </form>
+      </section>
+      <main class="stage" aria-label="Erklärung">
+        <div id="player"></div>
+        <div class="welcome" id="welcome">
+          <h2>Was möchtest du heute verstehen?</h2>
+          <p>Schreib links eine Frage. Claude baut daraus eine Erklärung, die hier gezeichnet und vorgelesen wird.
+            Unterbrich jederzeit mit einer Nachfrage.</p>
+          <div class="ideas" id="ideas"></div>
+          <p class="offline">Ohne Claude ausprobieren: <span id="examples"></span></p>
+        </div>
+      </main>
+    </div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

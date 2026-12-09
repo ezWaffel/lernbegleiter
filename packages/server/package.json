@@ -1,0 +1,38 @@
+{
+  "name": "@lernbegleiter/server",
+  "version": "0.1.0",
+  "description": "MCP-App-Server: nimmt Szenen von Claude entgegen und zeigt den Player im Chat.",
+  "type": "module",
+  "bin": {
+    "lernbegleiter": "./dist/main.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && vite build -c vite.widget.config.ts && vite build -c vite.phase0.config.ts && vite build -c vite.testhost.config.ts",
+    "start": "node dist/main.js",
+    "start:stdio": "node dist/main.js --stdio",
+    "start:phase0": "node dist/main.js --phase0",
+    "test:e2e": "node test/phase0.mjs && node test/e2e.mjs"
+  },
+  "dependencies": {
+    "@lernbegleiter/player": "0.1.0",
+    "@modelcontextprotocol/ext-apps": "^1.7.5",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "playwright-core": "^1.65.1",
+    "vite-plugin-singlefile": "^2.3.4"
+  },
+  "exports": {
+    "./lib": {
+      "types": "./dist/lib.d.ts",
+      "default": "./dist/lib.js"
+    },
+    "./package.json": "./package.json"
+  }
+}

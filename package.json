@@ -1,0 +1,34 @@
+{
+  "name": "lernbegleiter",
+  "private": true,
+  "version": "0.1.0",
+  "description": "KI-Lernbegleiter als MCP App: visuelle, gesprochene Erklärungen im Chat, jederzeit unterbrechbar.",
+  "type": "module",
+  "workspaces": [
+    "packages/player",
+    "packages/server",
+    "packages/desktop"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "npm run build -w @lernbegleiter/player && npm run build -w @lernbegleiter/server && npm run build -w @lernbegleiter/desktop",
+    "test": "vitest run",
+    "test:e2e": "npm run test:e2e -w @lernbegleiter/server",
+    "dev:player": "npm run dev -w @lernbegleiter/player",
+    "start": "npm start -w @lernbegleiter/server",
+    "start:stdio": "npm run start:stdio -w @lernbegleiter/server",
+    "start:phase0": "npm run start:phase0 -w @lernbegleiter/server",
+    "desktop": "npm start -w @lernbegleiter/desktop",
+    "desktop:package": "npm run package -w @lernbegleiter/desktop",
+    "web": "npm run web -w @lernbegleiter/desktop --",
+    "test:desktop": "node packages/desktop/test/desktop.mjs",
+    "test:web": "node packages/desktop/test/web.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.2"
+  }
+}

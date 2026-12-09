@@ -1,0 +1,30 @@
+# Abhängigkeiten
+node_modules/
+
+# Build-Artefakte
+dist/
+release/
+out/
+build/
+coverage/
+.vite/
+*.tsbuildinfo
+
+# Logs
+*.log
+npm-debug.log*
+
+# Geheimnisse und lokale Konfiguration
+.env
+.env.*
+!.env.example
+*.local
+*.pem
+*.key
+
+# Editor / Betriebssystem
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.claude/settings.local.json
