@@ -1,6 +1,6 @@
 {
   "name": "@lernbegleiter/player",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Spielt eine JSON-Szene als animierte, gesprochene Erklärung ab. Kennt weder MCP noch Netzwerk.",
   "type": "module",
   "files": ["dist"],
