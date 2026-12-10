@@ -262,7 +262,10 @@ Unten im Player wählst du die Stimme. Die Wahl merkt sich der Browser.
 
 ### ElevenLabs einrichten
 
-Wähle "ElevenLabs" in der Stimmenwahl. Es erscheint ein kleines Formular: API-Schlüssel eintragen (bei
+In der Desktop-App und der Web-Version: **Einstellungen > Stimme** (Zahnrad oben rechts). Wählst du im Player
+"ElevenLabs", ohne es eingerichtet zu haben, oder klickst du dort auf das Zahnrad, öffnen sich die Einstellungen
+an dieser Stelle. In der MCP App im Chat und auf der Testseite gibt es keine Einstellungen; dort wähle
+"ElevenLabs" in der Stimmenwahl, und es erscheint dasselbe Formular im Player. Das Formular: API-Schlüssel eintragen (bei
 ElevenLabs unter Developers > API Keys), Stimme und Qualität wählen, "Speichern und testen". Der Test
 spricht einmal "Hallo." und kostet dafür ein paar Zeichen. Über das Zahnrad neben der Stimmenwahl lässt
 sich das später ändern oder der Schlüssel löschen. "Meine Stimmen laden" holt die Stimmen deines Kontos.

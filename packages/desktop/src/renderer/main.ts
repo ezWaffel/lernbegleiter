@@ -16,6 +16,21 @@ const input = $<HTMLTextAreaElement>("input");
 let playerId: string | null = null;
 let busy = false;
 
+// Einstellungen: Verbindungen (Claude Code) und Stimme (ElevenLabs). Vor dem Player, weil der Player
+// beim Start schon die Einrichtung von ElevenLabs anfragen kann.
+let reloadVoice = () => {};
+const settings = setupSettings(api, { onVoiceChange: () => reloadVoice() });
+$("settingsButton").addEventListener("click", () => void settings.open());
+
+// Eingerichtet wird ElevenLabs in den Einstellungen; Stimmenwahl und Zahnrad im Player führen dorthin.
+const eleven = elevenLabsVoice({
+  configure: async (host) => {
+    host.textContent = "ElevenLabs richtest du in den Einstellungen ein (Tab „Stimme“) …";
+    await settings.open("voice");
+    return eleven.isReady?.() ?? false;
+  },
+});
+
 // ---------------------------------------------------------------- Player
 
 const player = new ExplanationPlayer($("player"), {
@@ -27,7 +42,7 @@ const player = new ExplanationPlayer($("player"), {
   voices: [
     { id: "system", label: "Systemstimme", create: () => new WebSpeech() },
     { id: "thorsten", label: "Thorsten", create: () => new PiperSpeech() },
-    elevenLabsVoice(),
+    eleven,
   ],
   onStateChange: (state) => queueReport(state),
   onAskOpen: (state) => report(state),
@@ -38,6 +53,7 @@ const player = new ExplanationPlayer($("player"), {
   },
 });
 $("player").hidden = true;
+reloadVoice = () => player.reloadVoice();
 
 let lastKey = "";
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -138,9 +154,6 @@ function note(text: string, kind = "note"): HTMLLIElement {
   return li;
 }
 
-const settings = setupSettings(api);
-$("settingsButton").addEventListener("click", () => settings.open());
-
 const HELP: Record<ProblemKind, { title: string; body: string; link?: [string, string]; settings?: string }> = {
   missing: {
     title: "Claude Code fehlt",
@@ -187,7 +200,7 @@ function problem(kind: ProblemKind, message: string): void {
     open.type = "button";
     open.className = "quiet";
     open.textContent = help.settings;
-    open.addEventListener("click", () => settings.open());
+    open.addEventListener("click", () => void settings.open());
     row.append(open);
   }
   if (help.link) {

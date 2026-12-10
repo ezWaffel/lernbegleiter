@@ -158,14 +158,172 @@ export interface ElevenLabsChoiceOptions {
   /** Unter diesem Schlüssel liegen die Einstellungen in localStorage. */
   storageKey?: string;
   fetch?: typeof fetch;
+  /**
+   * Statt des Formulars im Player: eigene Einrichtung (zum Beispiel die Einstellungen einer App).
+   * true = eingerichtet, false = abgebrochen.
+   */
+  configure?: (host: HTMLElement) => Promise<boolean>;
+}
+
+interface FormContext {
+  storageKey: string;
+  doFetch: typeof fetch;
+  current: () => ElevenLabsSettings | null;
+  setSession: (s: ElevenLabsSettings | null) => void;
+  /** Mit "Abbrechen"-Knopf (im Player) oder ohne (fest in einer Einstellungsseite). */
+  cancel: boolean;
+}
+
+const storageKeyOf = (o: ElevenLabsChoiceOptions) => o.storageKey ?? "lernbegleiter.elevenlabs";
+const fetchOf = (o: ElevenLabsChoiceOptions): typeof fetch => o.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
+
+/**
+ * Das ElevenLabs-Formular fest in einer Seite (Einstellungen der App): ohne "Abbrechen", nach dem
+ * Speichern oder Löschen gleich wieder da. `onChange` meldet jede gespeicherte Änderung.
+ * Dieselben Einstellungen (localStorage) wie die Stimmenwahl im Player.
+ */
+export function mountElevenLabsSettings(host: HTMLElement, options: ElevenLabsChoiceOptions & { onChange?: (s: ElevenLabsSettings | null) => void } = {}): { refresh: () => void } {
+  const storageKey = storageKeyOf(options);
+  let session: ElevenLabsSettings | null = null;
+  let job = 0;
+  const ctx: FormContext = { storageKey, doFetch: fetchOf(options), current: () => loadSettings(storageKey) ?? session, setSession: (s) => (session = s), cancel: false };
+  const mount = (note = "") => {
+    const mine = ++job;
+    void showForm(host, ctx, note).then((saved) => {
+      if (mine !== job) return;
+      options.onChange?.(ctx.current());
+      mount(saved ? "Gespeichert und getestet. Die Erklärung spricht jetzt so, wenn unten im Player ElevenLabs gewählt ist." : "Der Schlüssel ist gelöscht.");
+    });
+  };
+  mount();
+  return { refresh: () => mount() };
+}
+
+/** Zeigt das Formular in `host`. true = gespeichert (und getestet), false = abgebrochen oder gelöscht. */
+function showForm(host: HTMLElement, ctx: FormContext, note = ""): Promise<boolean> {
+  const { storageKey, doFetch, current } = ctx;
+  return new Promise<boolean>((resolve) => {
+    const s = current();
+    host.innerHTML = `
+      <form class="setup-form">
+        <h3>ElevenLabs einrichten</h3>
+        <p class="hint">Mit deinem eigenen ElevenLabs-Konto klingt die Erklärung natürlicher. Der Schlüssel bleibt nur in diesem Browser
+          und geht direkt an ElevenLabs. Jeder gesprochene Satz wird dorthin geschickt und über dein Konto abgerechnet.
+          Den Schlüssel findest du bei ElevenLabs unter Developers &gt; API Keys.</p>
+        <p class="note" role="status"></p>
+        <label for="el-key">API-Schlüssel</label>
+        <input id="el-key" type="password" autocomplete="off" spellcheck="false" required placeholder="sk_..." />
+        <div class="pair">
+          <div>
+            <label for="el-voice">Stimme</label>
+            <select id="el-voice"></select>
+          </div>
+          <div>
+            <label for="el-model">Qualität</label>
+            <select id="el-model"></select>
+          </div>
+        </div>
+        <p class="error" role="alert"></p>
+        <div class="row">
+          <button type="submit" class="primary">Speichern und testen</button>
+          <button type="button" class="secondary" data-act="voices">Meine Stimmen laden</button>
+          <button type="button" class="secondary" data-act="cancel">Abbrechen</button>
+          <button type="button" class="link" data-act="delete">Schlüssel löschen</button>
+        </div>
+      </form>`;
+    host.querySelector<HTMLElement>(".note")!.textContent = note;
+    host.querySelector<HTMLElement>("[data-act=cancel]")!.hidden = !ctx.cancel;
+    const form = host.querySelector("form")!;
+    const key = host.querySelector<HTMLInputElement>("#el-key")!;
+    const voice = host.querySelector<HTMLSelectElement>("#el-voice")!;
+    const model = host.querySelector<HTMLSelectElement>("#el-model")!;
+    const error = host.querySelector<HTMLElement>(".error")!;
+    const submit = host.querySelector<HTMLButtonElement>("button[type=submit]")!;
+    const del = host.querySelector<HTMLButtonElement>("[data-act=delete]")!;
+
+    const fill = (list: readonly { id: string; name: string }[], keep: string) => {
+      voice.replaceChildren(...list.map((v) => new Option(v.name, v.id)));
+      if (!list.some((v) => v.id === keep)) voice.prepend(new Option(`Gespeicherte Stimme (${keep})`, keep));
+      voice.value = keep;
+    };
+    fill(PREMADE_VOICES, s?.voiceId ?? DEFAULT_SETTINGS.voiceId);
+    model.replaceChildren(...MODELS.map((m) => new Option(m.name, m.id)));
+    model.value = s?.modelId ?? DEFAULT_SETTINGS.modelId;
+    key.value = s?.apiKey ?? "";
+    del.hidden = !s;
+
+    const finish = (ok: boolean) => {
+      host.replaceChildren();
+      resolve(ok);
+    };
+    const busy = (b: boolean, label?: string) => {
+      for (const el of form.querySelectorAll("button, input, select")) (el as HTMLButtonElement).disabled = b;
+      if (label) submit.textContent = label;
+    };
+
+    host.querySelector("[data-act=cancel]")!.addEventListener("click", () => finish(false));
+    del.addEventListener("click", () => {
+      saveSettings(storageKey, null);
+      ctx.setSession(null);
+      verified.clear();
+      finish(false);
+    });
+    host.querySelector("[data-act=voices]")!.addEventListener("click", async () => {
+      error.textContent = "";
+      if (!key.value.trim()) {
+        error.textContent = "Bitte zuerst den API-Schlüssel eintragen.";
+        key.focus();
+        return;
+      }
+      busy(true);
+      try {
+        const own = await listVoices(key.value.trim(), doFetch);
+        fill(own.length ? own : PREMADE_VOICES, voice.value);
+      } catch (e) {
+        error.textContent = `${(e as Error).message} Die Standardstimmen kannst du trotzdem nehmen.`;
+      }
+      busy(false);
+    });
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      error.textContent = "";
+      const next = { apiKey: key.value.trim(), voiceId: voice.value, modelId: model.value };
+      if (!next.apiKey) {
+        error.textContent = "Bitte den API-Schlüssel eintragen.";
+        key.focus();
+        return;
+      }
+      busy(true, "Wird getestet …");
+      const probe = new ElevenLabsSpeech({ ...next, fetch: doFetch });
+      const r = await probe.check();
+      probe.dispose();
+      busy(false, "Speichern und testen");
+      if (!r.ok) {
+        error.textContent = r.reason;
+        key.focus();
+        return;
+      }
+      saveSettings(storageKey, next);
+      ctx.setSession(next);
+      finish(true);
+    });
+    if (ctx.cancel) {
+      // Im Player: Escape bricht ab. In einer Einstellungsseite schließt Escape den Dialog selbst.
+      key.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") finish(false);
+      });
+      key.focus();
+    }
+  });
 }
 
 /** ElevenLabs als Eintrag für die Stimmenwahl des Players, mit Einrichtungsformular. */
 export function elevenLabsVoice(options: ElevenLabsChoiceOptions = {}): VoiceChoice {
-  const storageKey = options.storageKey ?? "lernbegleiter.elevenlabs";
-  const doFetch = options.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
+  const storageKey = storageKeyOf(options);
+  const doFetch = fetchOf(options);
   let session: ElevenLabsSettings | null = null; // falls localStorage gesperrt ist
   const current = () => loadSettings(storageKey) ?? session;
+  const ctx: FormContext = { storageKey, doFetch, current, setSession: (s) => (session = s), cancel: true };
 
   return {
     id: "elevenlabs",
@@ -173,113 +331,6 @@ export function elevenLabsVoice(options: ElevenLabsChoiceOptions = {}): VoiceCho
     isReady: () => current() !== null,
     // Gespeichert wird nur nach einem erfolgreichen Test: beim nächsten Öffnen nicht noch einmal (kostenpflichtig) testen.
     create: () => new ElevenLabsSpeech({ ...(current() ?? { apiKey: "", ...DEFAULT_SETTINGS }), volume: options.volume ?? 1, fetch: doFetch, trusted: true }),
-    configure: (host) =>
-      new Promise<boolean>((resolve) => {
-        const s = current();
-        host.innerHTML = `
-          <form class="setup-form">
-            <h3>ElevenLabs einrichten</h3>
-            <p class="hint">Mit deinem eigenen ElevenLabs-Konto klingt die Erklärung natürlicher. Der Schlüssel bleibt nur in diesem Browser
-              und geht direkt an ElevenLabs. Jeder gesprochene Satz wird dorthin geschickt und über dein Konto abgerechnet.
-              Den Schlüssel findest du bei ElevenLabs unter Developers &gt; API Keys.</p>
-            <label for="el-key">API-Schlüssel</label>
-            <input id="el-key" type="password" autocomplete="off" spellcheck="false" required placeholder="sk_..." />
-            <div class="pair">
-              <div>
-                <label for="el-voice">Stimme</label>
-                <select id="el-voice"></select>
-              </div>
-              <div>
-                <label for="el-model">Qualität</label>
-                <select id="el-model"></select>
-              </div>
-            </div>
-            <p class="error" role="alert"></p>
-            <div class="row">
-              <button type="submit" class="primary">Speichern und testen</button>
-              <button type="button" class="secondary" data-act="voices">Meine Stimmen laden</button>
-              <button type="button" class="secondary" data-act="cancel">Abbrechen</button>
-              <button type="button" class="link" data-act="delete">Schlüssel löschen</button>
-            </div>
-          </form>`;
-        const form = host.querySelector("form")!;
-        const key = host.querySelector<HTMLInputElement>("#el-key")!;
-        const voice = host.querySelector<HTMLSelectElement>("#el-voice")!;
-        const model = host.querySelector<HTMLSelectElement>("#el-model")!;
-        const error = host.querySelector<HTMLElement>(".error")!;
-        const submit = host.querySelector<HTMLButtonElement>("button[type=submit]")!;
-        const del = host.querySelector<HTMLButtonElement>("[data-act=delete]")!;
-
-        const fill = (list: readonly { id: string; name: string }[], keep: string) => {
-          voice.replaceChildren(...list.map((v) => new Option(v.name, v.id)));
-          if (!list.some((v) => v.id === keep)) voice.prepend(new Option(`Gespeicherte Stimme (${keep})`, keep));
-          voice.value = keep;
-        };
-        fill(PREMADE_VOICES, s?.voiceId ?? DEFAULT_SETTINGS.voiceId);
-        model.replaceChildren(...MODELS.map((m) => new Option(m.name, m.id)));
-        model.value = s?.modelId ?? DEFAULT_SETTINGS.modelId;
-        key.value = s?.apiKey ?? "";
-        del.hidden = !s;
-
-        const finish = (ok: boolean) => {
-          host.replaceChildren();
-          resolve(ok);
-        };
-        const busy = (b: boolean, label?: string) => {
-          for (const el of form.querySelectorAll("button, input, select")) (el as HTMLButtonElement).disabled = b;
-          if (label) submit.textContent = label;
-        };
-
-        host.querySelector("[data-act=cancel]")!.addEventListener("click", () => finish(false));
-        del.addEventListener("click", () => {
-          saveSettings(storageKey, null);
-          session = null;
-          verified.clear();
-          finish(false);
-        });
-        host.querySelector("[data-act=voices]")!.addEventListener("click", async () => {
-          error.textContent = "";
-          if (!key.value.trim()) {
-            error.textContent = "Bitte zuerst den API-Schlüssel eintragen.";
-            key.focus();
-            return;
-          }
-          busy(true);
-          try {
-            const own = await listVoices(key.value.trim(), doFetch);
-            fill(own.length ? own : PREMADE_VOICES, voice.value);
-          } catch (e) {
-            error.textContent = `${(e as Error).message} Die Standardstimmen kannst du trotzdem nehmen.`;
-          }
-          busy(false);
-        });
-        form.addEventListener("submit", async (e) => {
-          e.preventDefault();
-          error.textContent = "";
-          const next = { apiKey: key.value.trim(), voiceId: voice.value, modelId: model.value };
-          if (!next.apiKey) {
-            error.textContent = "Bitte den API-Schlüssel eintragen.";
-            key.focus();
-            return;
-          }
-          busy(true, "Wird getestet …");
-          const probe = new ElevenLabsSpeech({ ...next, fetch: doFetch });
-          const r = await probe.check();
-          probe.dispose();
-          busy(false, "Speichern und testen");
-          if (!r.ok) {
-            error.textContent = r.reason;
-            key.focus();
-            return;
-          }
-          saveSettings(storageKey, next);
-          session = next;
-          finish(true);
-        });
-        key.addEventListener("keydown", (e) => {
-          if (e.key === "Escape") finish(false);
-        });
-        key.focus();
-      }),
+    configure: options.configure ?? ((host) => showForm(host, ctx)),
   };
 }

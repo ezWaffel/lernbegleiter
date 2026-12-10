@@ -61,6 +61,7 @@
       </div>
       <div class="tabs" role="tablist" aria-label="Bereiche">
         <button type="button" role="tab" id="tabConnections" aria-selected="true" aria-controls="panelConnections">Verbindungen</button>
+        <button type="button" role="tab" id="tabVoice" aria-selected="false" aria-controls="panelVoice" tabindex="-1">Stimme</button>
       </div>
       <div class="panel" role="tabpanel" id="panelConnections" aria-labelledby="tabConnections">
         <p class="lead">Womit Claude im Hintergrund arbeitet. Du wählst selbst, welche Verbindung aktiv ist; die App wechselt nie von allein.</p>
@@ -140,7 +141,7 @@
           </div>
           <p class="hint warn" id="keyUnreadable" hidden>Dieser Schlüssel wurde in der anderen Variante des Lernbegleiters gespeichert (Desktop-App oder Web-Version) und lässt sich hier nicht entschlüsseln. Lösche ihn und gib ihn hier neu ein.</p>
           <form class="field" id="keyForm">
-            <label for="keyInput" id="keyLabel">API-Schlüssel</label>
+            <label for="keyInput" id="keyLabel">Anthropic-API-Schlüssel</label>
             <div class="row">
               <input id="keyInput" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" />
               <button type="submit" class="quiet">Speichern</button>
@@ -149,6 +150,10 @@
           </form>
           <p class="msg" id="keyMessage" role="status"></p>
         </section>
+      </div>
+      <div class="panel" role="tabpanel" id="panelVoice" aria-labelledby="tabVoice" hidden>
+        <p class="lead">Welche Stimme vorliest, wählst du unten im Player (Systemstimme, Thorsten oder ElevenLabs). Hier richtest du ElevenLabs mit deinem eigenen Konto ein.</p>
+        <section class="card setup voice-setup" id="voiceSetup" aria-label="ElevenLabs"></section>
       </div>
     </dialog>
     <script type="module" src="./main.ts"></script>

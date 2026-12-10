@@ -417,6 +417,17 @@ export class ExplanationPlayer {
     this.#root.dataset.theme = dark ? "dark" : "light";
   }
 
+  /**
+   * Die Einstellungen der aktuellen Stimme haben sich außerhalb des Players geändert (zum Beispiel in den
+   * Einstellungen einer App): neu laden, oder zur Vorgabe zurück, wenn sie nicht mehr eingerichtet ist.
+   */
+  reloadVoice(): void {
+    const choice = this.#voices.find((v) => v.id === this.#voiceId);
+    if (!choice || choice === this.#voices[0] || this.#destroyed) return;
+    if (choice.isReady && !choice.isReady()) return this.#fallback(`${choice.label} ist nicht mehr eingerichtet.`);
+    void this.#chooseVoice(choice.id, false, true);
+  }
+
   destroy(): void {
     this.#destroyed = true;
     this.#halt();
@@ -629,11 +640,11 @@ export class ExplanationPlayer {
   }
 
   /** Wechselt die Stimme. Eine neue Stimme spricht erst, wenn sie fertig geladen ist; bis dahin die alte. */
-  async #chooseVoice(id: string, reconfigure = false): Promise<void> {
+  async #chooseVoice(id: string, reconfigure = false, reload = false): Promise<void> {
     const choice = this.#voices.find((v) => v.id === id) ?? this.#voices[0]!;
     const job = ++this.#voiceJob;
     (this.#ui.voice as HTMLSelectElement).value = choice.id;
-    let force = false;
+    let force = reload;
     if (choice.configure && (reconfigure || !choice.isReady?.())) {
       const ok = await this.#configure(choice);
       if (job !== this.#voiceJob || this.#destroyed) return;

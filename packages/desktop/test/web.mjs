@@ -45,6 +45,25 @@ async function start(userData, env = {}) {
 }
 
 const browser = await launch();
+
+/** Eine halbe Sekunde Stille als WAV (Antwort der nachgestellten ElevenLabs-API). */
+function silentWav() {
+  const n = 4000;
+  const b = Buffer.alloc(44 + n * 2);
+  b.write("RIFF", 0);
+  b.writeUInt32LE(36 + n * 2, 4);
+  b.write("WAVEfmt ", 8);
+  b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20);
+  b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(8000, 24);
+  b.writeUInt32LE(16000, 28);
+  b.writeUInt16LE(2, 32);
+  b.writeUInt16LE(16, 34);
+  b.write("data", 36);
+  b.writeUInt32LE(n * 2, 40);
+  return b;
+}
 async function open(url) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   const errors = [];
@@ -252,7 +271,7 @@ console.log(`Web-Version: ${server.url}`);
   await ready(page);
 
   // API-Schlüssel: speichern macht ihn nicht aktiv; aktiv erst nach ausdrücklicher Wahl.
-  await dialog.getByLabel("API-Schlüssel", { exact: true }).fill("sk-ant-api03-nur-ein-test-schluessel-1234");
+  await dialog.getByLabel("Anthropic-API-Schlüssel", { exact: true }).fill("sk-ant-api03-nur-ein-test-schluessel-1234");
   await dialog.getByRole("button", { name: "Speichern" }).click();
   await dialog.getByText("Aktiv wird er erst, wenn du ihn oben als Verbindung wählst.").waitFor();
   assert.equal(await dialog.locator("#keyMasked").innerText(), "sk-ant-…1234");
@@ -267,6 +286,68 @@ console.log(`Web-Version: ${server.url}`);
   assert.equal(await dialog.locator("#modeClaudeCode").isChecked(), true);
   if (shots) await page.screenshot({ path: join(shots, "web-8-verbindungen.png") });
   await page.keyboard.press("Escape");
+  noErrors(errors);
+  await page.close();
+}
+
+// 7. ElevenLabs wird in den Einstellungen eingerichtet (Tab "Stimme"); die Stimmenwahl im Player führt dorthin.
+{
+  await server.stop();
+  server = await start(await mkdtemp(join(tmpdir(), "lb-web-")));
+  let mode = "denied";
+  const seen = [];
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.route("https://api.elevenlabs.io/**", (route) => {
+    seen.push(route.request().headers()["xi-api-key"]);
+    if (mode === "denied") return route.fulfill({ status: 401, contentType: "application/json", body: '{"detail":{"status":"invalid_api_key","message":"Invalid API key"}}' });
+    return route.fulfill({ status: 200, contentType: "audio/wav", body: silentWav(), headers: { "access-control-allow-origin": "*" } });
+  });
+  await page.goto(`${server.url}?stumm`);
+  await ready(page);
+  await page.locator("#examples button").first().click();
+  const ui = (sel) => page.locator(`#player >> css=${sel}`);
+  const voice = () => ui("select.voice").inputValue();
+  const dialog = page.getByRole("dialog", { name: "Einstellungen" });
+
+  // Zahnrad oben: Verbindungen zuerst, mit den Pfeiltasten zur Stimme.
+  await page.getByRole("button", { name: "Einstellungen" }).click();
+  assert.equal(await dialog.getByRole("tab", { name: "Verbindungen" }).getAttribute("aria-selected"), "true");
+  await dialog.getByRole("tab", { name: "Verbindungen" }).focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await dialog.getByRole("tab", { name: "Stimme" }).getAttribute("aria-selected"), "true");
+  await dialog.getByText("ElevenLabs einrichten").waitFor();
+  assert.equal(await dialog.getByRole("button", { name: "Abbrechen" }).isHidden(), true, "kein Abbrechen in den Einstellungen");
+  await page.keyboard.press("Escape");
+
+  // ElevenLabs im Player wählen, ohne Schlüssel: die Einstellungen öffnen sich auf "Stimme".
+  await ui("select.voice").selectOption("elevenlabs");
+  await dialog.waitFor();
+  assert.equal(await dialog.getByRole("tab", { name: "Stimme" }).getAttribute("aria-selected"), "true");
+  assert.match(await ui("[data-ui=setup]").innerText(), /in den Einstellungen/);
+  await dialog.getByLabel("API-Schlüssel", { exact: true }).fill("sk_falsch");
+  await dialog.getByRole("button", { name: "Speichern und testen" }).click();
+  await dialog.getByText("ElevenLabs hat den Schlüssel abgelehnt.").waitFor();
+  mode = "ok";
+  await dialog.getByLabel("API-Schlüssel", { exact: true }).fill("sk_test_einstellungen_123");
+  await dialog.getByRole("button", { name: "Speichern und testen" }).click();
+  await dialog.getByText("Gespeichert und getestet.").waitFor();
+  assert.equal(JSON.parse(await page.evaluate(() => localStorage.getItem("lernbegleiter.elevenlabs"))).apiKey, "sk_test_einstellungen_123");
+  if (shots) await page.screenshot({ path: join(shots, "web-9-stimme.png") });
+  await page.keyboard.press("Escape");
+  await until(page, () => window.player.element.shadowRoot.querySelector("select.voice").value === "elevenlabs", null, 15_000);
+  await until(page, () => window.player.element.shadowRoot.querySelector("[data-ui=setup]").hidden, null, 15_000);
+
+  // Zahnrad im Player führt ebenfalls in die Einstellungen; dort löschen: zurück zur Systemstimme.
+  await ui("[data-ui=voiceSetup]").click();
+  await dialog.getByRole("button", { name: "Schlüssel löschen" }).click();
+  await dialog.getByText("Der Schlüssel ist gelöscht.").waitFor();
+  await until(page, () => window.player.element.shadowRoot.querySelector("select.voice").value === "system", null, 15_000);
+  await page.keyboard.press("Escape");
+  assert.equal(await voice(), "system");
+  assert.equal(await page.evaluate(() => localStorage.getItem("lernbegleiter.elevenlabs")), null);
+  assert.ok(seen.every((k) => k?.startsWith("sk_")), "Schlüssel nur im Kopf der Anfrage an ElevenLabs");
   noErrors(errors);
   await page.close();
 }

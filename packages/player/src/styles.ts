@@ -93,6 +93,8 @@ select.ctl:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px
 @container (max-width: 460px) { .setup .pair { grid-template-columns: 1fr; } }
 .setup .error { color: var(--danger); font-size: 14px; margin: 8px 0 0; min-height: 0; }
 .setup .error:empty { display: none; }
+.setup .note { color: var(--accent); font-size: 14px; font-weight: 600; margin: 0 0 6px; }
+.setup .note:empty { display: none; }
 .setup .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
 .setup .link { border: 0; background: none; color: var(--muted); text-decoration: underline; cursor: pointer; padding: 8px 4px; font-size: 14px; }
 .notice { margin: 10px 0 0; font-size: 14px; line-height: 20px; color: var(--muted); display: flex; gap: 8px; justify-content: space-between; align-items: flex-start; }

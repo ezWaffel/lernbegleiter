@@ -159,3 +159,21 @@ button:disabled { opacity: 0.55; cursor: default; }
 @media (max-width: 860px) {
   .icon-button span { display: none; }
 }
+
+/* Einstellungen > Stimme: das ElevenLabs-Formular aus dem Player, hier im Stil der Einstellungen */
+.voice-setup .setup-form { display: flex; flex-direction: column; gap: 6px; }
+.voice-setup h3 { font-size: 15px; margin: 0; }
+.voice-setup .hint { background: none; padding: 0; display: block; color: var(--muted); font-size: 14px; margin: 0 0 4px; }
+.voice-setup .note { color: #2f9e5b; font-weight: 600; font-size: 14px; }
+.voice-setup .note:empty, .voice-setup .error:empty { display: none; }
+.voice-setup label { font-size: 14px; font-weight: 600; margin-top: 6px; }
+.voice-setup input, .voice-setup select { width: 100%; min-height: 36px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 14px; }
+.voice-setup input { font-family: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace; }
+.voice-setup .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.voice-setup .pair > div { display: flex; flex-direction: column; gap: 6px; }
+.voice-setup .error { color: var(--danger); font-size: 14px; }
+.voice-setup .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.voice-setup .secondary { min-height: 36px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); cursor: pointer; font-size: 14px; }
+.voice-setup .secondary:hover { border-color: var(--muted); }
+.voice-setup .link { border: 0; background: none; color: var(--danger); text-decoration: underline; cursor: pointer; padding: 6px 4px; font-size: 14px; margin-left: auto; }
+@media (max-width: 560px) { .voice-setup .pair { grid-template-columns: 1fr; } }

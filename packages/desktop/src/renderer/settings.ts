@@ -3,7 +3,10 @@
  * (installieren, anmelden, Pfad wählen, PATH ergänzen). Darunter der eigene API-Schlüssel.
  * Die ganze Arbeit macht der Hauptprozess (connections.ts); hier wird nur angezeigt und gefragt.
  */
+import { mountElevenLabsSettings } from "@lernbegleiter/player";
 import type { ActionResult, ClaudeCodeState, ConnectionInfo, DesktopApi } from "../shared.js";
+
+export type SettingsTab = "connections" | "voice";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -23,7 +26,12 @@ const VIA_TEXT: Record<NonNullable<ConnectionInfo["claude"]["via"]>, string> = {
   override: "fest vorgegeben (Testmodus)",
 };
 
-export function setupSettings(api: DesktopApi): { open: () => void } {
+export interface SettingsOptions {
+  /** Die ElevenLabs-Einstellungen wurden gespeichert oder gelöscht. */
+  onVoiceChange?: () => void;
+}
+
+export function setupSettings(api: DesktopApi, options: SettingsOptions = {}): { open: (tab?: SettingsTab) => Promise<void> } {
   const dialog = $<HTMLDialogElement>("settings");
   let info: ConnectionInfo | null = null;
   let method = "script";
@@ -137,7 +145,7 @@ export function setupSettings(api: DesktopApi): { open: () => void } {
     $("keyStored").hidden = !next.apiKey.stored;
     $("keyMasked").textContent = next.apiKey.masked ?? "gespeichert";
     $("keyUnreadable").hidden = !next.apiKey.stored || next.apiKey.readable;
-    $("keyLabel").textContent = next.apiKey.stored ? "Durch einen neuen Schlüssel ersetzen" : "API-Schlüssel";
+    $("keyLabel").textContent = next.apiKey.stored ? "Durch einen neuen Schlüssel ersetzen" : "Anthropic-API-Schlüssel";
   }
 
   function showCommand(): void {
@@ -297,6 +305,39 @@ export function setupSettings(api: DesktopApi): { open: () => void } {
     await act(del, "keyMessage", () => api.deleteApiKey());
   });
 
+  // ------------------------------------------------------------ Stimme (ElevenLabs)
+
+  // Dasselbe Formular und dieselben Einstellungen wie früher im Player; der Schlüssel bleibt im Fenster
+  // (localStorage) und geht direkt an ElevenLabs, nie an den Lernbegleiter oder an Claude.
+  mountElevenLabsSettings($("voiceSetup"), { onChange: () => options.onVoiceChange?.() });
+
+  // ------------------------------------------------------------ Tabs
+
+  const tabs: Record<SettingsTab, [HTMLElement, HTMLElement]> = {
+    connections: [$("tabConnections"), $("panelConnections")],
+    voice: [$("tabVoice"), $("panelVoice")],
+  };
+  function showTab(name: SettingsTab, focus = false): void {
+    for (const [key, [tab, panel]] of Object.entries(tabs) as [SettingsTab, [HTMLElement, HTMLElement]][]) {
+      const on = key === name;
+      tab.setAttribute("aria-selected", String(on));
+      tab.tabIndex = on ? 0 : -1;
+      panel.hidden = !on;
+      if (on && focus) tab.focus();
+    }
+  }
+  const order = Object.keys(tabs) as SettingsTab[];
+  for (const name of order) {
+    const tab = tabs[name][0];
+    tab.addEventListener("click", () => showTab(name));
+    tab.addEventListener("keydown", (e) => {
+      const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+      if (!step) return;
+      e.preventDefault();
+      showTab(order[(order.indexOf(name) + step + order.length) % order.length]!, true);
+    });
+  }
+
   // ------------------------------------------------------------ Öffnen und Schließen
 
   $("settingsClose").addEventListener("click", () => dialog.close());
@@ -305,14 +346,19 @@ export function setupSettings(api: DesktopApi): { open: () => void } {
     if (e.target === dialog) dialog.close();
   });
 
-  async function open(): Promise<void> {
+  /** Öffnet die Einstellungen (auf dem Tab `tab`). Erfüllt, sobald sie wieder geschlossen sind. */
+  async function open(tab: SettingsTab = "connections"): Promise<void> {
+    showTab(tab);
+    const closed = new Promise<void>((resolve) => dialog.addEventListener("close", () => resolve(), { once: true }));
     if (!dialog.open) dialog.showModal();
+    if (tab === "voice") $("voiceSetup").querySelector<HTMLInputElement>("input")?.focus();
     try {
       render(await api.connection());
     } catch {
       msg("ccMessage", "Keine Verbindung zum Lernbegleiter.", true);
     }
+    return closed;
   }
 
-  return { open: () => void open() };
+  return { open };
 }
