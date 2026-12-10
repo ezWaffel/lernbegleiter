@@ -1,6 +1,6 @@
 {
   "name": "@lernbegleiter/server",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "MCP-App-Server: nimmt Szenen von Claude entgegen und zeigt den Player im Chat.",
   "type": "module",
   "bin": {
@@ -14,7 +14,7 @@
     "test:e2e": "node test/phase0.mjs && node test/e2e.mjs"
   },
   "dependencies": {
-    "@lernbegleiter/player": "0.1.0",
+    "@lernbegleiter/player": "0.2.0",
     "@modelcontextprotocol/ext-apps": "^1.7.5",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "cors": "^2.8.5",

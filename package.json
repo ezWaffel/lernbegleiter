@@ -1,7 +1,7 @@
 {
   "name": "lernbegleiter",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "KI-Lernbegleiter als MCP App: visuelle, gesprochene Erklärungen im Chat, jederzeit unterbrechbar.",
   "type": "module",
   "workspaces": [
