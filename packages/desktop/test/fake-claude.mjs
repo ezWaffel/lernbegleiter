@@ -3,14 +3,37 @@
  * mitgegebene MCP-Konfiguration die echten Lernbegleiter-Werkzeuge auf. Kostet kein Kontingent.
  * Nachrichten: ein neues Thema -> show_explanation (Bubblesort); mit [Player-Stand] -> insert_steps;
  * "FEHLER-LOGIN" -> Anmeldefehler wie bei Claude Code; "SITZUNG?" -> nennt Sitzung und ob fortgesetzt wurde.
+ * Außerdem: --version, auth status, auth login. Mit LERNBEGLEITER_FAKE_AUTH=<Datei> ist der Fake erst
+ * angemeldet, wenn in der Datei "ja" steht; auth login schreibt das hinein.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { EXAMPLES } from "@lernbegleiter/player/examples";
 
 const argv = process.argv.slice(2);
+if (argv[0] === "--version") {
+  console.log("9.9.9 (Claude Code)");
+  process.exit(0);
+}
+if (argv[0] === "auth") {
+  const file = process.env.LERNBEGLEITER_FAKE_AUTH;
+  const loggedIn = () => !file || (() => { try { return readFileSync(file, "utf8").trim() === "ja"; } catch { return false; } })();
+  if (argv[1] === "status") {
+    console.log(JSON.stringify({ loggedIn: loggedIn() }));
+    process.exit(loggedIn() ? 0 : 1);
+  }
+  if (argv[1] === "login") {
+    console.log("Opening browser to sign in…\nIf the browser didn't open, visit: https://claude.ai/oauth/authorize?code=true&fake=1");
+    setTimeout(() => {
+      if (file) writeFileSync(file, "ja");
+      console.log("Login successful.");
+      process.exit(0);
+    }, 300);
+  }
+}
+if (argv[0] === "auth") await new Promise(() => {});
 const config = JSON.parse(readFileSync(argv[argv.indexOf("--mcp-config") + 1], "utf8")).mcpServers.lernbegleiter;
 for (const flag of ["--input-format", "--output-format", "--tools", "--strict-mcp-config", "--allowedTools", "--system-prompt-file", "--permission-mode"]) {
   if (!argv.includes(flag)) throw new Error(`Schalter fehlt: ${flag}`);

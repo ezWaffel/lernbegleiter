@@ -4,7 +4,60 @@ import type { PlayerState, Step } from "@lernbegleiter/player/model";
 export type ClaudeState = "starting" | "ready" | "busy" | "offline";
 
 /** "server": nur in der Web-Version, wenn der Lernbegleiter auf dem Rechner nicht erreichbar ist. */
-export type ProblemKind = "missing" | "login" | "limit" | "crashed" | "server" | "other";
+export type ProblemKind = "missing" | "login" | "apikey" | "limit" | "crashed" | "server" | "other";
+
+/** Womit Claude Code arbeitet: mit dem Claude-Abo (Anmeldung in Claude Code) oder einem eigenen API-Schlüssel. */
+export type ConnectionMode = "claude-code" | "api-key";
+
+/** Wie es um Claude Code steht: Wird gesucht / Nicht installiert / Nicht angemeldet / Bereit / Fehler. */
+export type ClaudeCodeState = "searching" | "missing" | "logged-out" | "ready" | "error";
+
+export interface TaskInfo {
+  kind: "install" | "login";
+  running: boolean;
+  /** Bisherige Ausgabe (bereinigt). */
+  output: string;
+  ok?: boolean;
+  message?: string;
+}
+
+export interface ConnectionInfo {
+  mode: ConnectionMode;
+  platform: string;
+  /** Die aktive Verbindung ist benutzbar. */
+  ready: boolean;
+  claude: {
+    state: ClaudeCodeState;
+    path?: string;
+    version?: string;
+    /** settings: gespeicherter Pfad, path: PATH, registry: PATH aus der Registry, known: bekannter Ort. */
+    via?: "settings" | "path" | "registry" | "known" | "override";
+    /** Findet ein neues Terminal claude? `null`: unbekannt. */
+    inTerminalPath?: boolean | null;
+    /** Der gespeicherte Pfad funktioniert nicht mehr. */
+    savedPathFailed?: string;
+    /** `null`: Claude Code kann es nicht sagen (ältere Version). */
+    loggedIn?: boolean | null;
+    message?: string;
+  };
+  apiKey: {
+    stored: boolean;
+    /** Zum Beispiel "sk-ant-…AbCd". */
+    masked?: string;
+    /** Gespeichert, aber hier nicht lesbar (zum Beispiel in der Desktop-App gespeichert). */
+    readable: boolean;
+  };
+  installMethods: { id: "script" | "winget"; label: string; shown: string }[];
+  task: TaskInfo | null;
+}
+
+export type ConnectionEvent = { type: "info"; info: ConnectionInfo } | { type: "output"; kind: TaskInfo["kind"]; text: string };
+
+export interface ActionResult {
+  ok: boolean;
+  message?: string;
+  info: ConnectionInfo;
+}
 
 export type ChatEvent =
   | { type: "status"; state: ClaudeState }
@@ -65,6 +118,24 @@ export interface DesktopApi {
   onChat(listener: (event: ChatEvent) => void): void;
   onShow(listener: (scene: ShowScene) => void): void;
   onCommand(listener: (playerId: string, command: PlayerCommand) => void): void;
+
+  // Einstellungen > Verbindungen
+  connection(): Promise<ConnectionInfo>;
+  /** Sucht Claude Code neu (und prüft die Anmeldung). */
+  rescan(): Promise<ConnectionInfo>;
+  setClaudePath(path: string): Promise<ActionResult>;
+  /** Nur in der Desktop-App: Dateiauswahl des Systems. Gibt den gewählten Pfad zurück (noch nicht übernommen). */
+  pickClaudePath?: () => Promise<string | null>;
+  install(method: string): Promise<ActionResult>;
+  login(): Promise<ActionResult>;
+  /** Eine Zeile an die laufende Anmeldung (falls Claude Code nach einem Code fragt). */
+  taskInput(text: string): Promise<void>;
+  cancelTask(): Promise<void>;
+  addToPath(): Promise<ActionResult>;
+  saveApiKey(key: string): Promise<ActionResult>;
+  deleteApiKey(): Promise<ActionResult>;
+  setMode(mode: ConnectionMode): Promise<ActionResult>;
+  onConnection(listener: (event: ConnectionEvent) => void): void;
   /** Nur für Tests: Ton aus. */
   muted: boolean;
 }

@@ -4,46 +4,13 @@
  * angemeldet ist - die App selbst braucht keinen API-Schlüssel.
  */
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
 import type { ChatEvent, ProblemKind } from "../shared.js";
+import type { Resolved } from "./connections.js";
+import { spawnSpec } from "./locate.js";
 
 export const TOOLS = ["show_explanation", "insert_steps", "get_player_state"] as const;
 export const SERVER_NAME = "lernbegleiter";
 const toolName = (t: string) => `mcp__${SERVER_NAME}__${t}`;
-
-export interface Launch {
-  command: string;
-  args: string[];
-  env: NodeJS.ProcessEnv;
-}
-
-/** Findet Claude Code. Fenster-Programme erben oft nicht den PATH der Kommandozeile, daher auch bekannte Orte. */
-export function findClaude(env: NodeJS.ProcessEnv = process.env, exists: (p: string) => boolean = existsSync): Launch | null {
-  const asNode = (script: string): Launch => ({ command: process.execPath, args: [script], env: { ELECTRON_RUN_AS_NODE: "1" } });
-  const override = env.LERNBEGLEITER_CLAUDE;
-  if (override) return /\.(c|m)?js$/.test(override) ? asNode(override) : { command: override, args: [], env: {} };
-
-  const win = process.platform === "win32";
-  const home = env.USERPROFILE ?? env.HOME ?? homedir();
-  const dirs = [
-    ...(env.PATH ?? env.Path ?? "").split(delimiter).filter(Boolean),
-    join(home, ".local", "bin"),
-    join(home, ".claude", "local"),
-    ...(win ? [join(env.APPDATA ?? join(home, "AppData", "Roaming"), "npm")] : ["/opt/homebrew/bin", "/usr/local/bin", join(home, ".npm-global", "bin")]),
-  ];
-  for (const dir of dirs) {
-    if (win) {
-      const exe = join(dir, "claude.exe");
-      if (exists(exe)) return { command: exe, args: [], env: {} };
-      // npm-Installation: claude.cmd. Lieber direkt das Skript mit Node starten als über die Kommandozeile.
-      const cli = join(dir, "node_modules", "@anthropic-ai", "claude-code", "cli.js");
-      if (exists(join(dir, "claude.cmd")) && exists(cli)) return asNode(cli);
-    } else if (exists(join(dir, "claude"))) return { command: join(dir, "claude"), args: [], env: {} };
-  }
-  return null;
-}
 
 /**
  * Die Schalter für Claude Code: nur unsere Werkzeuge, keine eigenen Dateien, kein Rückfragen.
@@ -174,6 +141,8 @@ export class StreamParser {
 }
 
 export interface SessionOptions {
+  /** Womit Claude Code gestartet wird (Einstellungen > Verbindungen), oder warum es gerade nicht geht. */
+  resolve: () => Resolved;
   workDir: string;
   mcpConfig: string;
   systemPrompt: string;
@@ -218,10 +187,10 @@ export class ClaudeSession {
 
   start(): boolean {
     if (this.#proc) return true;
-    const launch = findClaude();
-    if (!launch) {
+    const target = this.#o.resolve();
+    if (!target.ok) {
       this.#o.emit({ type: "status", state: "offline" });
-      this.#o.emit({ type: "problem", kind: "missing", message: "Claude Code ist auf diesem Rechner nicht zu finden." });
+      this.#o.emit({ type: "problem", kind: target.kind, message: target.message });
       return false;
     }
     this.#parser = new StreamParser();
@@ -230,13 +199,17 @@ export class ClaudeSession {
     this.#o.emit({ type: "status", state: "starting" });
     let proc: ChildProcessWithoutNullStreams;
     try {
-      proc = spawn(launch.command, [...launch.args, ...claudeArgs(this.#o, this.#o.model, this.#resume)], {
+      // Nur über den gefundenen vollen Pfad; ein .cmd nur mit geprüften Argumenten über cmd.exe.
+      const spec = spawnSpec(target.launch, claudeArgs(this.#o, this.#o.model, this.#resume));
+      proc = spawn(spec.command, spec.args, {
         cwd: this.#o.workDir,
-        env: { ...process.env, ...launch.env, CLAUDE_CODE_ENTRYPOINT: "lernbegleiter-desktop" },
+        env: { ...target.env, ...target.launch.env, CLAUDE_CODE_ENTRYPOINT: "lernbegleiter-desktop" },
         windowsHide: true,
+        windowsVerbatimArguments: spec.verbatim,
       });
     } catch (error) {
-      this.#o.emit({ type: "problem", kind: "missing", message: `Claude Code ließ sich nicht starten: ${String(error)}` });
+      this.#o.emit({ type: "status", state: "offline" });
+      this.#o.emit({ type: "problem", kind: "other", message: `Claude Code ließ sich nicht starten: ${error instanceof Error ? error.message : String(error)}` });
       return false;
     }
     this.#proc = proc;

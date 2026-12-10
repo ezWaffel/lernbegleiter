@@ -2,12 +2,13 @@
  * Die Brücke für die Web-Version: dasselbe wie preload.ts in der Desktop-App, nur über HTTP.
  * Aufrufe gehen als POST an api/<name>, Ereignisse kommen als Server-Sent Events von api/events.
  */
-import type { ChatEvent, DesktopApi, PlayerCommand, SavedChat, ShowScene } from "../shared.js";
+import type { ActionResult, ChatEvent, ConnectionEvent, ConnectionInfo, DesktopApi, PlayerCommand, SavedChat, ShowScene } from "../shared.js";
 
 export function createWebApi(base = "./api/"): DesktopApi {
   const chat = new Set<(e: ChatEvent) => void>();
   const show = new Set<(s: ShowScene) => void>();
   const command = new Set<(id: string, c: PlayerCommand) => void>();
+  const connection = new Set<(e: ConnectionEvent) => void>();
   const emit = (e: ChatEvent) => chat.forEach((l) => l(e));
 
   async function call<T>(name: string, ...args: unknown[]): Promise<T> {
@@ -46,6 +47,10 @@ export function createWebApi(base = "./api/"): DesktopApi {
     const scene = JSON.parse((m as MessageEvent).data) as ShowScene;
     show.forEach((l) => l(scene));
   });
+  events.addEventListener("connection", (m) => {
+    const e = JSON.parse((m as MessageEvent).data) as ConnectionEvent;
+    connection.forEach((l) => l(e));
+  });
   events.addEventListener("command", (m) => {
     const { playerId, command: c } = JSON.parse((m as MessageEvent).data) as { playerId: string; command: PlayerCommand };
     command.forEach((l) => l(playerId, c));
@@ -66,6 +71,18 @@ export function createWebApi(base = "./api/"): DesktopApi {
     onChat: (l) => void chat.add(l),
     onShow: (l) => void show.add(l),
     onCommand: (l) => void command.add(l),
+    connection: () => call<ConnectionInfo>("connection"),
+    rescan: () => call<ConnectionInfo>("rescan"),
+    setClaudePath: (path) => call<ActionResult>("setClaudePath", path),
+    install: (method) => call<ActionResult>("install", method),
+    login: () => call<ActionResult>("login"),
+    taskInput: (text) => call("taskInput", text),
+    cancelTask: () => call("cancelTask"),
+    addToPath: () => call<ActionResult>("addToPath"),
+    saveApiKey: (key) => call<ActionResult>("saveApiKey", key),
+    deleteApiKey: () => call<ActionResult>("deleteApiKey"),
+    setMode: (mode) => call<ActionResult>("setMode", mode),
+    onConnection: (l) => void connection.add(l),
     muted: new URLSearchParams(location.search).has("stumm"),
   };
 }

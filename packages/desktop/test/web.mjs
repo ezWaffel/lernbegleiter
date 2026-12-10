@@ -207,13 +207,67 @@ console.log(`Web-Version: ${server.url}`);
   await page.close();
 }
 
-// 5. Claude Code fehlt: Hilfe mit Installationshinweis.
+// 5. Claude Code fehlt: Hilfe führt in Einstellungen > Verbindungen, dort Installieren mit Befehl und Rückfrage.
 {
   await server.stop();
   server = await start(await mkdtemp(join(tmpdir(), "lb-web-")), { LERNBEGLEITER_CLAUDE: join(tmpdir(), "gibt-es-nicht", "claude.exe") });
-  const { page } = await open(server.url);
+  const { page, errors } = await open(server.url);
   await page.getByText("Claude Code fehlt").waitFor({ timeout: 20_000 });
-  assert.equal(await page.getByRole("button", { name: "Claude Code installieren" }).isVisible(), true);
+  await page.getByRole("button", { name: "Claude Code einrichten" }).click();
+  const dialog = page.getByRole("dialog", { name: "Einstellungen" });
+  await dialog.getByRole("tab", { name: "Verbindungen" }).waitFor();
+  await dialog.locator("#ccStatus").getByText("Nicht installiert").waitFor();
+  assert.match(await dialog.locator("#ccCommand").innerText(), process.platform === "win32" ? /irm https:\/\/claude\.ai\/install\.ps1 \| iex/ : /curl -fsSL https:\/\/claude\.ai\/install\.sh \| bash/);
+  await dialog.getByRole("button", { name: "Claude Code installieren" }).click();
+  // Erst nach Bestätigung: hier nur prüfen, dass gefragt wird, und abbrechen.
+  await dialog.getByRole("button", { name: "Ja, installieren" }).waitFor();
+  await dialog.getByRole("button", { name: "Abbrechen" }).click();
+  assert.equal(await dialog.locator("#ccTask").isHidden(), true, "nichts wurde ausgeführt");
+  // Ein falscher Pfad von Hand wird abgelehnt.
+  await dialog.getByRole("button", { name: "Pfad manuell wählen" }).click();
+  await dialog.getByLabel("Voller Pfad zu Claude Code").fill(join(tmpdir(), "gibt-es-nicht", "claude"));
+  await dialog.getByRole("button", { name: "Übernehmen" }).click();
+  await dialog.getByText("Unter diesem Pfad läuft kein Claude Code").waitFor();
+  if (shots) await page.screenshot({ path: join(shots, "web-6-nicht-installiert.png") });
+  noErrors(errors);
+  await page.close();
+}
+
+// 6. Nicht angemeldet: Anmelden über Claude Code, danach ohne Neustart bereit. Dann der eigene API-Schlüssel.
+{
+  await server.stop();
+  const dir = await mkdtemp(join(tmpdir(), "lb-web-"));
+  server = await start(dir, { LERNBEGLEITER_FAKE_AUTH: join(dir, "angemeldet.txt") });
+  const { page, errors } = await open(server.url);
+  await page.getByText("Claude Code ist nicht angemeldet").waitFor({ timeout: 20_000 });
+  await page.locator(".problem").getByRole("button", { name: "Anmelden" }).click();
+  const dialog = page.getByRole("dialog", { name: "Einstellungen" });
+  await dialog.locator("#ccStatus").getByText("Nicht angemeldet").waitFor();
+  assert.match(await dialog.locator("#ccVersion").innerText(), /9\.9\.9/);
+  await dialog.locator("#ccLogin").click();
+  await dialog.getByRole("button", { name: "Anmeldeseite im Browser öffnen" }).waitFor();
+  await dialog.getByText("Angemeldet. Claude ist bereit.").waitFor({ timeout: 20_000 });
+  await dialog.locator("#ccStatus").getByText("Bereit").waitFor();
+  if (shots) await page.screenshot({ path: join(shots, "web-7-angemeldet.png") });
+  await ready(page);
+
+  // API-Schlüssel: speichern macht ihn nicht aktiv; aktiv erst nach ausdrücklicher Wahl.
+  await dialog.getByLabel("API-Schlüssel", { exact: true }).fill("sk-ant-api03-nur-ein-test-schluessel-1234");
+  await dialog.getByRole("button", { name: "Speichern" }).click();
+  await dialog.getByText("Aktiv wird er erst, wenn du ihn oben als Verbindung wählst.").waitFor();
+  assert.equal(await dialog.locator("#keyMasked").innerText(), "sk-ant-…1234");
+  assert.equal(await dialog.locator("#modeClaudeCode").isChecked(), true);
+  assert.equal(await dialog.locator("#keyInput").inputValue(), "", "Schlüssel steht nicht mehr im Feld");
+  await dialog.locator("#modeApiKey").check();
+  await until(page, () => document.getElementById("keyCard").classList.contains("active"), null, 10_000);
+  await ready(page);
+  await dialog.getByRole("button", { name: "Löschen" }).click();
+  await dialog.getByRole("button", { name: "Wirklich löschen?" }).click();
+  await dialog.getByText("Aktiv ist jetzt wieder dein Claude-Abo.").waitFor();
+  assert.equal(await dialog.locator("#modeClaudeCode").isChecked(), true);
+  if (shots) await page.screenshot({ path: join(shots, "web-8-verbindungen.png") });
+  await page.keyboard.press("Escape");
+  noErrors(errors);
   await page.close();
 }
 

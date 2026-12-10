@@ -56,7 +56,8 @@ Fenster (Chat + Player)  <->  Hauptprozess  <->  Claude Code (im Hintergrund, de
   selbst und sind nur für dieses Claude erreichbar (127.0.0.1, zufälliges Kennwort je Start).
 - Fragst du während einer Erklärung nach, hält der Player an. Die App hängt deiner Frage an, wo der Player
   steht, und Claude schiebt die Antwort mit `insert_steps` genau dort ein.
-- Fehlt Claude Code oder ist es nicht angemeldet, zeigt die App, was zu tun ist, und "Erneut versuchen".
+- Fehlt Claude Code oder ist es nicht angemeldet, führt die Hilfe im Chat zu **Einstellungen > Verbindungen**
+  (Zahnrad oben rechts). Siehe unten.
 - Stimmen: Systemstimme, Thorsten und ElevenLabs funktionieren alle, die Erklärung spricht sofort los.
   Der Regler neben dem Lautsprecher stellt die Lautstärke stufenlos (wird gemerkt). Thorsten und ElevenLabs
   werden sofort leiser oder lauter; die Systemstimme beginnt dafür den laufenden Satz neu.
@@ -69,6 +70,36 @@ Fenster (Chat + Player)  <->  Hauptprozess  <->  Claude Code (im Hintergrund, de
 
 Gemessen mit dem echten Claude Code: Eine Erklärung mit 4 Schritten lief nach 9 Sekunden, eine Nachfrage
 war nach 11 Sekunden als 3 Schritte eingeschoben.
+
+### Einstellungen > Verbindungen
+
+Hier steht, ob Claude Code bereit ist (Wird gesucht / Nicht installiert / Nicht angemeldet / Bereit / Fehler),
+mit Version und Pfad. Gilt für Desktop-App und Web-Version gleich (`src/main/connections.ts`, `src/main/locate.ts`).
+
+- **Suche.** Genommen wird der erste Treffer, bei dem `claude --version` klappt: (a) der gespeicherte Pfad,
+  (b) PATH (`where.exe claude` bzw. `which claude`), (c) unter Windows PATH frisch aus der Registry (Benutzer
+  und System), weil die laufende App Änderungen sonst nicht mitbekommt, (d) bekannte Orte
+  (`%USERPROFILE%\.local\bin\claude.exe`, `%LOCALAPPDATA%\Microsoft\WinGet\Links\claude.exe`,
+  `%APPDATA%\npm\claude.cmd`; `~/.local/bin/claude`, `/opt/homebrew/bin/claude`, `/usr/local/bin/claude`).
+  Der volle Pfad wird gespeichert (`settings.json` im Datenordner), Claude Code startet nur noch darüber.
+  Gibt es den gespeicherten Pfad nicht mehr, sucht die App weiter und sagt das.
+- **npm-Starter (`claude.cmd`)** startet die App über das Skript bzw. Programm dahinter, nicht über die
+  Kommandozeile. Nur wenn das nicht geht, über `cmd.exe`, und dann nur mit Argumenten ohne Sonderzeichen.
+- **Installieren**, wenn nichts gefunden wurde: Die App zeigt den Befehl und startet ihn erst nach Rückfrage,
+  mit Live-Ausgabe. Nur offizielle Quellen: `irm https://claude.ai/install.ps1 | iex` (oder
+  `winget install Anthropic.ClaudeCode`) unter Windows, `curl -fsSL https://claude.ai/install.sh | bash`
+  sonst. Danach sucht die App von selbst neu, ohne Neustart.
+- **Zum PATH hinzufügen**, wenn Claude Code gefunden wurde, ein neues Terminal es aber nicht fände. Unter
+  Windows nur der Benutzer-PATH, angehängt, ohne Duplikate, nicht über `setx`. Unter macOS/Linux eine Zeile in
+  der Startdatei der Shell (`.zshrc`, `.bashrc` bzw. `.bash_profile`, sonst `.profile`).
+- **Anmelden** startet `claude auth login`, mit Live-Ausgabe, einem Knopf für die Anmeldeseite und einem Feld,
+  falls Claude Code nach einem Code fragt. Geprüft wird mit `claude auth status` (Exit-Code 0 = angemeldet).
+  Die App liest und speichert keine Anmeldedaten.
+- **Eigener API-Schlüssel** als Alternative: verschlüsselt gespeichert (Desktop-App: Schlüsselbund des Systems;
+  Web-Version: AES-GCM mit einem Schlüssel in einer eigenen Datei), nur maskiert angezeigt, löschbar. Claude Code
+  bekommt ihn als `ANTHROPIC_API_KEY`; es wird also trotzdem gebraucht. Aktiv wird er nur, wenn du ihn als
+  Verbindung wählst, denn er kostet extra. Mit dem Abo gibt die App einen `ANTHROPIC_API_KEY` aus deiner
+  Umgebung bewusst **nicht** an Claude Code weiter, damit nicht unbemerkt darüber abgerechnet wird.
 
 ### Tests der Desktop-App
 

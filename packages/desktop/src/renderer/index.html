@@ -18,6 +18,10 @@
       <span class="state" id="state" role="status" aria-live="polite"><i></i><span>Claude startet …</span></span>
       <button type="button" class="quiet" id="historyButton" aria-expanded="false" aria-controls="history">Verlauf</button>
       <button type="button" class="quiet" id="reset">Neues Gespräch</button>
+      <button type="button" class="quiet icon-button" id="settingsButton" aria-haspopup="dialog" title="Einstellungen">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.6 7.6 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.5 7.5 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.6 7.6 0 0 0 1.7-1l2.4 1 2-3.4zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" /></svg>
+        <span>Einstellungen</span>
+      </button>
     </header>
     <div class="layout">
       <section class="chat" aria-label="Gespräch mit Claude">
@@ -48,6 +52,105 @@
         </div>
       </main>
     </div>
+    <dialog class="settings" id="settings" aria-labelledby="settingsTitle">
+      <div class="settings-head">
+        <h2 id="settingsTitle">Einstellungen</h2>
+        <button type="button" class="close" id="settingsClose" aria-label="Einstellungen schließen">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z" /></svg>
+        </button>
+      </div>
+      <div class="tabs" role="tablist" aria-label="Bereiche">
+        <button type="button" role="tab" id="tabConnections" aria-selected="true" aria-controls="panelConnections">Verbindungen</button>
+      </div>
+      <div class="panel" role="tabpanel" id="panelConnections" aria-labelledby="tabConnections">
+        <p class="lead">Womit Claude im Hintergrund arbeitet. Du wählst selbst, welche Verbindung aktiv ist; die App wechselt nie von allein.</p>
+
+        <section class="card" id="ccCard" aria-labelledby="ccTitle">
+          <label class="choice">
+            <input type="radio" name="mode" value="claude-code" id="modeClaudeCode" />
+            <span><strong id="ccTitle">Claude Code mit deinem Claude-Abo</strong><small>Empfohlen. Keine zusätzlichen Kosten, es zählt dein Abo.</small></span>
+          </label>
+          <div class="status" id="ccStatus" role="status" aria-live="polite"><i></i><span>Wird gesucht …</span></div>
+          <dl class="facts" id="ccFacts" hidden>
+            <dt>Version</dt><dd id="ccVersion"></dd>
+            <dt>Pfad</dt><dd><code id="ccPath"></code></dd>
+            <dt>Gefunden</dt><dd id="ccVia"></dd>
+          </dl>
+          <p class="hint warn" id="ccSavedFailed" hidden></p>
+          <p class="hint warn" id="ccError" hidden></p>
+          <div class="hint" id="ccPathHint" hidden>
+            <p><strong>Funktioniert in dieser App, aber nicht im Terminal.</strong> Der Ordner von Claude Code steht nicht in deinem PATH. Für die App ist das egal; wer claude auch im Terminal tippen will, lässt ihn eintragen (nur für deinen Benutzer, nichts wird überschrieben).</p>
+            <button type="button" class="quiet" id="ccAddPath">Zum PATH hinzufügen</button>
+          </div>
+          <div class="row">
+            <button type="button" class="primary" id="ccLogin" hidden>Anmelden</button>
+            <button type="button" class="quiet" id="ccRescan">Erneut suchen</button>
+            <button type="button" class="quiet" id="ccPickToggle" aria-expanded="false" aria-controls="ccPathForm">Pfad manuell wählen</button>
+          </div>
+          <form class="field" id="ccPathForm" hidden>
+            <label for="ccPathInput">Voller Pfad zu Claude Code</label>
+            <div class="row">
+              <input id="ccPathInput" type="text" autocomplete="off" spellcheck="false" />
+              <button type="button" class="quiet" id="ccBrowse" hidden>Durchsuchen …</button>
+              <button type="submit" class="quiet">Übernehmen</button>
+            </div>
+          </form>
+          <p class="msg" id="ccMessage" role="status"></p>
+
+          <div class="install" id="ccInstall" hidden>
+            <h3>Claude Code installieren</h3>
+            <p>Aus der offiziellen Quelle, ohne Adminrechte. Danach sucht die App Claude Code von selbst neu, ein Neustart ist nicht nötig.</p>
+            <fieldset class="methods" id="ccMethods" hidden><legend class="sr">Installationsmethode</legend></fieldset>
+            <p class="cmd-label">Dieser Befehl wird ausgeführt:</p>
+            <pre class="cmd"><code id="ccCommand"></code></pre>
+            <div class="row" id="ccInstallRow"><button type="button" class="primary" id="ccInstallButton">Claude Code installieren</button></div>
+            <div class="confirm" id="ccConfirm" hidden>
+              <p>Jetzt ausführen? Der Befehl lädt das Installationsprogramm von Anthropic herunter und startet es.</p>
+              <div class="row">
+                <button type="button" class="primary" id="ccConfirmYes">Ja, installieren</button>
+                <button type="button" class="quiet" id="ccConfirmNo">Abbrechen</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="task" id="ccTask" hidden>
+            <div class="task-head">
+              <strong id="ccTaskTitle"></strong>
+              <button type="button" class="quiet" id="ccTaskCancel">Abbrechen</button>
+            </div>
+            <pre class="log" id="ccLog" tabindex="0" aria-label="Ausgabe"></pre>
+            <div class="row" id="ccLinks"></div>
+            <form class="row" id="ccInputForm" hidden>
+              <label class="sr" for="ccInput">Antwort an Claude Code</label>
+              <input id="ccInput" type="text" autocomplete="off" spellcheck="false" placeholder="Fragt Claude Code nach einem Code? Hier einfügen" />
+              <button type="submit" class="quiet">Senden</button>
+            </form>
+            <p class="result" id="ccTaskResult" role="status"></p>
+          </div>
+        </section>
+
+        <section class="card" id="keyCard" aria-labelledby="keyTitle">
+          <label class="choice">
+            <input type="radio" name="mode" value="api-key" id="modeApiKey" />
+            <span><strong id="keyTitle">Eigener Anthropic-API-Schlüssel</strong><small>Kostet extra: abgerechnet pro Nutzung über dein Anthropic-Konto. Claude Code wird trotzdem gebraucht, es meldet sich dann mit dem Schlüssel statt mit dem Abo an.</small></span>
+          </label>
+          <div class="stored" id="keyStored" hidden>
+            <code id="keyMasked"></code>
+            <button type="button" class="quiet danger" id="keyDelete">Löschen</button>
+          </div>
+          <p class="hint warn" id="keyUnreadable" hidden>Dieser Schlüssel wurde in der anderen Variante des Lernbegleiters gespeichert (Desktop-App oder Web-Version) und lässt sich hier nicht entschlüsseln. Lösche ihn und gib ihn hier neu ein.</p>
+          <form class="field" id="keyForm">
+            <label for="keyInput" id="keyLabel">API-Schlüssel</label>
+            <div class="row">
+              <input id="keyInput" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" />
+              <button type="submit" class="quiet">Speichern</button>
+            </div>
+            <small>Wird verschlüsselt gespeichert und danach nur noch maskiert angezeigt.</small>
+          </form>
+          <p class="msg" id="keyMessage" role="status"></p>
+        </section>
+      </div>
+    </dialog>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>
