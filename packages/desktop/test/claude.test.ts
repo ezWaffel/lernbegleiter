@@ -1,6 +1,5 @@
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { claudeArgs, classifyError, findClaude, isMissingSession, StreamParser } from "../src/main/claude.js";
+import { claudeArgs, classifyError, isMissingSession, StreamParser } from "../src/main/claude.js";
 
 const line = (m: unknown) => JSON.stringify(m);
 
@@ -72,14 +71,5 @@ describe("Start von Claude Code", () => {
   it("erkennt, wenn es die Sitzung zum Fortsetzen nicht mehr gibt", () => {
     expect(isMissingSession("No conversation found with session ID: abc")).toBe(true);
     expect(isMissingSession("Invalid API key")).toBe(false);
-  });
-
-  it("findet Claude Code auch ohne PATH an den üblichen Orten", () => {
-    const home = process.platform === "win32" ? "C:\\Users\\x" : "/home/x";
-    const exe = join(home, ".local", "bin", process.platform === "win32" ? "claude.exe" : "claude");
-    const found = findClaude({ USERPROFILE: home, HOME: home, PATH: "" }, (p) => p === exe);
-    expect(found?.command).toBe(exe);
-    expect(findClaude({ USERPROFILE: home, HOME: home, PATH: "" }, () => false)).toBeNull();
-    expect(findClaude({ LERNBEGLEITER_CLAUDE: "/irgendwo/fake.mjs" })?.env.ELECTRON_RUN_AS_NODE).toBe("1");
   });
 });

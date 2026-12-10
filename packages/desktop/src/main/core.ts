@@ -7,9 +7,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createLernbegleiterServer, PlayerStore } from "@lernbegleiter/server/lib";
 import type { PlayerState, Step } from "@lernbegleiter/player/model";
-import type { ChatEvent, ChatSummary, PlayerCommand, SavedChat, ShowScene } from "../shared.js";
+import type { ChatEvent, ChatSummary, ConnectionEvent, PlayerCommand, SavedChat, ShowScene } from "../shared.js";
 import { ChatStore, record, transcript } from "./chats.js";
 import { ClaudeSession, SERVER_NAME } from "./claude.js";
+import { Connections } from "./connections.js";
+import { SecretBox, SettingsStore, type SystemCipher } from "./settings.js";
 import { startLocalMcp, type LocalMcp } from "./mcp-http.js";
 import { SYSTEM_PROMPT } from "./prompt.js";
 
@@ -17,7 +19,8 @@ import { SYSTEM_PROMPT } from "./prompt.js";
 export type CoreMessage =
   | { kind: "chat"; event: ChatEvent }
   | { kind: "show"; scene: ShowScene }
-  | { kind: "command"; playerId: string; command: PlayerCommand };
+  | { kind: "command"; playerId: string; command: PlayerCommand }
+  | { kind: "connection"; event: ConnectionEvent };
 
 export interface CoreOptions {
   /** Datenordner: darin `chats/` (Gespräche) und `claude/` (Arbeitsordner von Claude Code). */
@@ -25,6 +28,8 @@ export interface CoreOptions {
   /** Name der MCP-Konfiguration im Arbeitsordner. Desktop und Web brauchen je eine eigene, weil beide gleichzeitig laufen dürfen. */
   mcpFile?: string;
   model?: string;
+  /** Verschlüsselung des Systems für den API-Schlüssel (Desktop-App: Electron safeStorage). */
+  cipher?: SystemCipher | null;
   out: (message: CoreMessage) => void;
 }
 
@@ -38,6 +43,11 @@ export class LernbegleiterCore {
   readonly #claude: ClaudeSession;
   readonly #mcp: LocalMcp;
   readonly #out: (message: CoreMessage) => void;
+  /** Einstellungen > Verbindungen: wo Claude Code ist und womit es arbeitet. */
+  readonly connections: Connections;
+  #started = false;
+  /** Stand der Verbindung, mit dem Claude zuletzt gestartet wurde. */
+  #signature: string | null = null;
   /** Das offene Gespräch. Gespeichert wird es, sobald etwas darin steht. */
   #chat: SavedChat;
   /** Der letzte Stand von Claude, für Fenster, die später dazukommen (Web: neuer Tab, neu geladen). */
@@ -63,6 +73,17 @@ export class LernbegleiterCore {
     writeFileSync(mcpConfig, JSON.stringify({ mcpServers: { [SERVER_NAME]: { type: "http", url: mcp.url, headers: { Authorization: `Bearer ${mcp.token}` } } } }, null, 2), { mode: 0o600 });
     writeFileSync(systemPrompt, SYSTEM_PROMPT);
 
+    this.connections = new Connections({
+      settings: new SettingsStore(join(o.dataDir, "settings.json")),
+      secrets: new SecretBox(o.dataDir, o.cipher ?? null),
+      // Nur für Tests: genau dieses Programm, keine Suche.
+      override: process.env.LERNBEGLEITER_CLAUDE,
+      emit: (event) => {
+        this.#out({ kind: "connection", event });
+        if (event.type === "info") this.#connectionChanged();
+      },
+    });
+
     this.#chats = new ChatStore(join(o.dataDir, "chats"));
     this.#chat = this.#chats.latest() ?? this.#chats.create();
 
@@ -78,6 +99,7 @@ export class LernbegleiterCore {
     });
 
     this.#claude = new ClaudeSession({
+      resolve: () => this.connections.resolve(),
       workDir,
       mcpConfig,
       systemPrompt,
@@ -88,7 +110,11 @@ export class LernbegleiterCore {
           this.#status = event;
           if (event.state !== "offline") this.#problem = null;
         }
-        if (event.type === "problem") this.#problem = event;
+        if (event.type === "problem") {
+          this.#problem = event;
+          // Claude meldet einen Anmeldefehler: die Einstellungen sollen das auch zeigen.
+          if (event.kind === "login" && this.connections.info().claude.loggedIn !== false) void this.connections.refresh();
+        }
         this.#out({ kind: "chat", event });
       },
       onSession: (sessionId) => {
@@ -124,8 +150,24 @@ export class LernbegleiterCore {
     return next;
   }
 
-  /** Startet Claude (sobald ein Fenster da ist). */
-  start(): void {
+  /**
+   * Hat sich die Verbindung geändert (installiert, angemeldet, anderer Pfad, andere Verbindung), startet
+   * Claude neu. Ein erneutes Suchen ohne Änderung lässt ein laufendes Gespräch in Ruhe.
+   */
+  #connectionChanged(): void {
+    if (!this.#started || this.connections.info().claude.state === "searching") return;
+    const signature = this.connections.signature();
+    if (signature === this.#signature) return;
+    const first = this.#signature === null;
+    this.#signature = signature;
+    if (!first) this.#claude.restart();
+  }
+
+  /** Sucht Claude Code und startet es (sobald ein Fenster da ist). */
+  async start(): Promise<void> {
+    if (this.#started) return;
+    this.#started = true;
+    await this.connections.refresh();
     this.#claude.start();
   }
 
@@ -137,10 +179,14 @@ export class LernbegleiterCore {
   send(text: unknown, shown?: unknown): void {
     if (typeof text !== "string" || !text.trim()) return;
     if (record.user(this.#chat, (typeof shown === "string" ? shown : text).slice(0, 20_000))) this.#save();
-    this.#claude.send(text.slice(0, 20_000));
+    // Läuft die erste Suche nach Claude Code noch, wartet die Nachricht darauf.
+    void this.connections.whenScanned().then(() => this.#claude.send(text.slice(0, 20_000)));
   }
 
-  reset(): void {
+  /** "Erneut versuchen": Claude Code neu suchen (vielleicht gerade von Hand installiert) und neu starten. */
+  async reset(): Promise<void> {
+    await this.connections.refresh();
+    this.#signature = this.connections.signature();
     this.#claude.restart();
   }
 
@@ -185,6 +231,7 @@ export class LernbegleiterCore {
 
   async close(): Promise<void> {
     this.#claude.stop();
+    this.connections.close();
     await this.#mcp.close();
   }
 }

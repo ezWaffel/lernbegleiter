@@ -1,6 +1,6 @@
 /** Die einzige Brücke zwischen Fenster und Hauptprozess. Das Fenster bekommt keinen Zugriff auf Node. */
 import { contextBridge, ipcRenderer } from "electron";
-import type { ChatEvent, DesktopApi, PlayerCommand, ShowScene } from "./shared.js";
+import type { ChatEvent, ConnectionEvent, DesktopApi, PlayerCommand, ShowScene } from "./shared.js";
 
 const api: DesktopApi = {
   send: (text, shown) => ipcRenderer.invoke("chat:send", text, shown),
@@ -16,6 +16,19 @@ const api: DesktopApi = {
   onChat: (listener) => void ipcRenderer.on("chat:event", (_e, event: ChatEvent) => listener(event)),
   onShow: (listener) => void ipcRenderer.on("player:show", (_e, scene: ShowScene) => listener(scene)),
   onCommand: (listener) => void ipcRenderer.on("player:command", (_e, playerId: string, command: PlayerCommand) => listener(playerId, command)),
+  connection: () => ipcRenderer.invoke("conn:info"),
+  rescan: () => ipcRenderer.invoke("conn:rescan"),
+  setClaudePath: (path) => ipcRenderer.invoke("conn:setPath", path),
+  pickClaudePath: () => ipcRenderer.invoke("conn:pickPath"),
+  install: (method) => ipcRenderer.invoke("conn:install", method),
+  login: () => ipcRenderer.invoke("conn:login"),
+  taskInput: (text) => ipcRenderer.invoke("conn:input", text),
+  cancelTask: () => ipcRenderer.invoke("conn:cancel"),
+  addToPath: () => ipcRenderer.invoke("conn:addToPath"),
+  saveApiKey: (key) => ipcRenderer.invoke("conn:saveKey", key),
+  deleteApiKey: () => ipcRenderer.invoke("conn:deleteKey"),
+  setMode: (mode) => ipcRenderer.invoke("conn:setMode", mode),
+  onConnection: (listener) => void ipcRenderer.on("connection:event", (_e, event: ConnectionEvent) => listener(event)),
   muted: new URLSearchParams(location.search).has("stumm"),
 };
 

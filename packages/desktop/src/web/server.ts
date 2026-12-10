@@ -91,6 +91,7 @@ export async function startWeb(o: WebOptions): Promise<WebServer> {
     for (const res of clients) {
       if (m.kind === "chat") write(res, "chat", m.event);
       else if (m.kind === "show") write(res, "show", m.scene);
+      else if (m.kind === "connection") write(res, "connection", m.event);
       else write(res, "command", { playerId: m.playerId, command: m.command });
     }
   };
@@ -110,6 +111,18 @@ export async function startWeb(o: WebOptions): Promise<WebServer> {
     deleteChat: (id) => core.deleteChat(id),
     restoreScene: (playerId, scene) => core.restoreScene(playerId, scene),
     report: (playerId, state, question) => core.report(playerId, state, question),
+    // Einstellungen > Verbindungen. Eine Dateiauswahl gibt es im Browser nicht: der Pfad wird eingetippt.
+    connection: () => core.connections.info(),
+    rescan: async () => (await core.connections.refresh(), core.connections.info()),
+    setClaudePath: (path) => core.connections.setClaudePath(path),
+    install: (method) => core.connections.install(method),
+    login: () => core.connections.login(),
+    taskInput: (text) => core.connections.taskInput(text),
+    cancelTask: () => core.connections.cancelTask(),
+    addToPath: () => core.connections.addToPath(),
+    saveApiKey: (key) => core.connections.saveApiKey(key),
+    deleteApiKey: () => core.connections.deleteApiKey(),
+    setMode: (mode) => core.connections.setMode(mode),
   };
 
   const json = (res: ServerResponse, status: number, body: unknown) =>
@@ -154,7 +167,7 @@ export async function startWeb(o: WebOptions): Promise<WebServer> {
         // Claude startet, sobald das erste Fenster da ist (wie in der Desktop-App).
         if (!started) {
           started = true;
-          core.start();
+          void core.start();
         }
         return;
       }

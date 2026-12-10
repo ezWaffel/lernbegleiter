@@ -102,11 +102,16 @@ const until = (win, f, arg, timeout = 60_000) => win.waitForFunction(f, arg, { t
   await app.close();
 }
 
-// 2. Claude Code fehlt: Hilfe mit Installationshinweis.
+// 2. Claude Code fehlt: Hilfe führt in Einstellungen > Verbindungen (Installieren, Pfad mit Dateiauswahl).
 if (!real) {
   const { app, win } = await open({ LERNBEGLEITER_CLAUDE: join(tmpdir(), "gibt-es-nicht", "claude.exe") });
   await win.getByText("Claude Code fehlt").waitFor({ timeout: 20000 });
-  assert.equal(await win.getByRole("button", { name: "Claude Code installieren" }).isVisible(), true);
+  await win.getByRole("button", { name: "Claude Code einrichten" }).click();
+  const dialog = win.getByRole("dialog", { name: "Einstellungen" });
+  await dialog.locator("#ccStatus").getByText("Nicht installiert").waitFor();
+  assert.equal(await dialog.getByRole("button", { name: "Claude Code installieren" }).isVisible(), true);
+  await dialog.getByRole("button", { name: "Pfad manuell wählen" }).click();
+  assert.equal(await dialog.getByRole("button", { name: "Durchsuchen …" }).isVisible(), true, "Dateiauswahl in der App");
   if (shots) await win.screenshot({ path: join(shots, "desktop-4-fehlt.png") });
   await app.close();
 }

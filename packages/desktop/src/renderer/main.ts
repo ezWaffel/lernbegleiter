@@ -5,6 +5,7 @@
 import { elevenLabsVoice, ExplanationPlayer, PiperSpeech, WebSpeech, type PlayerState } from "@lernbegleiter/player";
 import { EXAMPLES } from "@lernbegleiter/player/examples";
 import { createWebApi } from "./web-api.js";
+import { setupSettings } from "./settings.js";
 import type { ChatEvent, ChatItem, ChatSummary, DesktopApi, PlayerCommand, ProblemKind, SavedChat, ShowScene } from "../shared.js";
 
 const api = (window as unknown as { lernbegleiter?: DesktopApi }).lernbegleiter ?? createWebApi();
@@ -137,15 +138,24 @@ function note(text: string, kind = "note"): HTMLLIElement {
   return li;
 }
 
-const HELP: Record<ProblemKind, { title: string; body: string; link?: [string, string] }> = {
+const settings = setupSettings(api);
+$("settingsButton").addEventListener("click", () => settings.open());
+
+const HELP: Record<ProblemKind, { title: string; body: string; link?: [string, string]; settings?: string }> = {
   missing: {
     title: "Claude Code fehlt",
-    body: "Der Lernbegleiter nutzt Claude Code mit deinem Claude-Abo. Installiere Claude Code, starte es einmal im Terminal mit dem Befehl claude und melde dich an. Danach hier auf „Erneut versuchen“.",
-    link: ["Claude Code installieren", "https://claude.com/product/claude-code"],
+    body: "Der Lernbegleiter nutzt Claude Code mit deinem Claude-Abo. Unter Einstellungen > Verbindungen kannst du es installieren oder zeigen, wo es liegt.",
+    settings: "Claude Code einrichten",
   },
   login: {
     title: "Claude Code ist nicht angemeldet",
-    body: "Öffne ein Terminal, tippe claude und melde dich mit deinem Claude-Konto an. Danach hier auf „Erneut versuchen“.",
+    body: "Melde dich unter Einstellungen > Verbindungen mit deinem Claude-Konto an. Die Anmeldung läuft über Claude Code selbst.",
+    settings: "Anmelden",
+  },
+  apikey: {
+    title: "Der API-Schlüssel fehlt",
+    body: "Als Verbindung ist dein eigener API-Schlüssel gewählt, aber er ist nicht da. Trag ihn unter Einstellungen > Verbindungen ein oder wähl dort wieder dein Claude-Abo.",
+    settings: "Verbindungen öffnen",
   },
   limit: { title: "Gerade geht nichts mehr", body: "Dein Claude-Kontingent ist aufgebraucht oder Claude ist überlastet. Versuch es später noch einmal." },
   crashed: { title: "Claude wurde beendet", body: "Claude Code hat sich unerwartet beendet." },
@@ -164,7 +174,7 @@ function problem(kind: ProblemKind, message: string): void {
   const p = document.createElement("p");
   p.textContent = help.body || message;
   li.append(h, p);
-  if (help.body && kind !== "missing" && kind !== "login") {
+  if (help.body && !help.settings) {
     const detail = document.createElement("p");
     detail.className = "detail";
     detail.textContent = message;
@@ -172,6 +182,14 @@ function problem(kind: ProblemKind, message: string): void {
   }
   const row = document.createElement("div");
   row.className = "row";
+  if (help.settings) {
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "quiet";
+    open.textContent = help.settings;
+    open.addEventListener("click", () => settings.open());
+    row.append(open);
+  }
   if (help.link) {
     const a = document.createElement("button");
     a.type = "button";
