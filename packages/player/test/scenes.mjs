@@ -120,3 +120,65 @@ export const TABLES = {
     },
   ],
 };
+
+/** Die neuen Bausteine unter Last: Symbole, Farbtöne, Sequenzdiagramm, Graph, Quiz. */
+const people = [
+  { id: "nutzer", label: "Nutzerin", icon: "person" },
+  { id: "app", label: "App im Browser", icon: "browser" },
+  { id: "auth", label: "Anmeldedienst", icon: "schloss" },
+  { id: "db", label: "Datenbank", icon: "datenbank" },
+];
+const login = [
+  { from: "nutzer", to: "app", label: "Name und Passwort" },
+  { from: "app", to: "auth", label: "POST /login mit allen Daten" },
+  { from: "auth", to: "db", label: "Nutzer suchen" },
+  { from: "db", to: "auth", label: "gefunden", reply: true },
+  { from: "auth", to: "auth", label: "Passwort prüfen" },
+  { from: "auth", to: "app", label: "Token", reply: true },
+  { from: "app", to: "nutzer", label: "Willkommen!", reply: true },
+];
+export const MODULES = {
+  topic: "Neue Bausteine unter Last",
+  steps: [
+    {
+      id: "a",
+      say: "Symbole und Farbtöne.",
+      show: [
+        { type: "box", id: "ok", label: "Alles in Ordnung", icon: "ok", tone: "good" },
+        { type: "box", id: "err", label: "Fehler beim Speichern der Datei", icon: "fehler", tone: "bad" },
+        { type: "box", id: "warn", label: "Langsam", icon: "uhr", tone: "warn", group: "Zustände" },
+        { type: "box", id: "info", label: "Hinweis", icon: "gibtsnicht", tone: "lila", group: "Zustände" },
+        { type: "arrow", id: "x1", from: "ok", to: "err", label: "kippt" },
+        { type: "arrow", id: "x2", from: "err", to: "warn" },
+      ],
+      highlight: ["err"],
+    },
+    {
+      id: "b",
+      say: "Ein langes Sequenzdiagramm.",
+      hide: ["ok", "err", "Zustände"],
+      show: [{ type: "sequence", id: "seq", participants: people, messages: login.slice(0, 3) }],
+    },
+    { id: "c", say: "Es wächst.", show: [{ type: "sequence", id: "seq", participants: people, messages: login, highlightMessages: [5] }] },
+    {
+      id: "d",
+      say: "Ein Graph mit Polstelle.",
+      hide: ["seq"],
+      show: [
+        {
+          type: "plot",
+          id: "p",
+          x: [-4, 4],
+          curves: [{ fn: "1/x", label: "1/x" }, { fn: "sin(x)", label: "Sinus" }, { fn: "0.25x^3 - x", label: "kubisch" }],
+          points: [{ x: 0, y: 0, label: "Ursprung" }, { x: 2, curve: 3, label: "bei x = 2" }, { x: 99, label: "außerhalb" }],
+        },
+      ],
+    },
+    {
+      id: "e",
+      say: "Und ein Quiz.",
+      show: [{ type: "plot", id: "p", x: [0, 10], y: [0, 5], curves: [{ fn: "sqrt(x)" }, { fn: "ln(x)" }] }],
+      quiz: { question: "Welche Kurve wächst langsamer?", options: ["Wurzel", "Logarithmus"], answer: 2 },
+    },
+  ],
+};

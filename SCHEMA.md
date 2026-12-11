@@ -1,7 +1,7 @@
 # Das Szenen-Format
 
 Eine Szene ist JSON. Claude schreibt es, der Player spielt es ab. Das Format ist absichtlich klein:
-sechs Element-Typen, keine Koordinaten, keine Farben. Das Layout macht der Player.
+acht Element-Typen, keine Koordinaten, keine freien Farben. Das Layout macht der Player.
 
 Die verbindliche Fassung steht in `packages/player/src/schema.ts` (Zod). Was Claude als
 Werkzeug-Schema sieht, wird daraus erzeugt, samt aller Beschreibungen und Beispiele.
@@ -23,13 +23,14 @@ Werkzeug-Schema sieht, wird daraus erzeugt, samt aller Beschreibungen und Beispi
 | `hide` | nein | IDs, die verschwinden |
 | `highlight` | nein | IDs, die in **diesem** Schritt hervorgehoben sind |
 | `note` | nein | Merksatz unten im Bild, höchstens 60 Zeichen, gilt für **diesen** Schritt |
+| `quiz` | nein | eine Verständnisfrage nach dem Vorlesen (siehe unten) |
 
 Das Bild baut sich auf: Was einmal gezeigt wurde, bleibt stehen, bis es mit `hide` verschwindet.
 
 ## Elemente
 
 ```json
-{ "type": "box",     "id": "browser", "label": "Browser", "group": "Dein Gerät" }
+{ "type": "box",     "id": "browser", "label": "Browser", "group": "Dein Gerät", "icon": "browser", "tone": "good" }
 { "type": "arrow",   "id": "anfrage", "from": "browser", "to": "server", "label": "GET /" }
 { "type": "label",   "id": "hinweis", "text": "wartet", "near": "server" }
 { "type": "formula", "id": "satz",    "latex": "a^2 + b^2 = c^2" }
@@ -37,6 +38,10 @@ Das Bild baut sich auf: Was einmal gezeigt wurde, bleibt stehen, bis es mit `hid
 { "type": "table",   "id": "vgl", "columns": ["", "TCP", "UDP"],
   "rows": [["Verbindung", "wird aufgebaut", "keine"], ["Tempo", "langsamer", "schneller"]],
   "highlightRows": [2] }
+{ "type": "sequence", "id": "hs", "participants": [{ "id": "c", "label": "Client" }, { "id": "s", "label": "Server" }],
+  "messages": [{ "from": "c", "to": "s", "label": "SYN" }, { "from": "s", "to": "c", "label": "SYN-ACK", "reply": true }] }
+{ "type": "plot",    "id": "g", "x": [-3, 3], "curves": [{ "fn": "x^2 - 2", "label": "f(x)" }],
+  "points": [{ "x": 1.41, "label": "Nullstelle" }] }
 ```
 
 - **box**: ein Baustein. `group` fasst Boxen in einem Rahmen mit diesem Titel zusammen.
@@ -45,6 +50,76 @@ Das Bild baut sich auf: Was einmal gezeigt wurde, bleibt stehen, bis es mit `hid
 - **formula**: LaTeX ohne Dollarzeichen, KaTeX-Umfang. Im JSON Backslashes verdoppeln: `"\\frac{1}{2}"`.
 - **code**: kurzer Code oder Rohtext mit echten Zeilenumbrüchen.
 - **table**: eine kleine Tabelle, nur wenn Zeilen und Spalten die Sache wirklich klarer machen (siehe unten).
+- **sequence**: ein Sequenzdiagramm, Nachrichten zwischen Beteiligten in zeitlicher Reihenfolge (siehe unten).
+- **plot**: ein Funktionsgraph mit Achsen, bis zu drei Kurven und markierten Punkten (siehe unten).
+
+## Symbole und Farbtöne
+
+Eine Box darf ein Symbol (`icon`) und einen Farbton (`tone`) haben. Beides ist optional und nur dann gut,
+wenn es etwas sagt: Das Symbol macht ein Ding auf einen Blick erkennbar, der Ton bewertet es.
+
+| Feld | Werte |
+|---|---|
+| `icon` | ein Name aus der festen Liste in `packages/player/src/icons.ts`, z. B. `server`, `datenbank`, `browser`, `person`, `gruppe`, `datei`, `ordner`, `schloss`, `schluessel`, `uhr`, `internet`, `cloud`, `handy`, `computer`, `zahnrad`, `code`, `idee`, `ok`, `fehler`, `warnung`, `geld`, `zelle`, `dna`, `atom`, `sonne`, `pflanze` … |
+| `tone` | `good` (richtig, sicher), `bad` (falsch, Fehler), `warn` (Vorsicht, langsam), `info` (neutraler Hinweis) |
+
+Die Formen stecken im Player (aus dem Lucide-Set, ISC-Lizenz), es wird nichts nachgeladen. Englische Namen
+und Varianten (`database`, `user`, `schlüssel`, `rot`, `warning`) werden übersetzt, Unbekanntes fällt mit
+Warnung weg und die Box bleibt. Eine hervorgehobene Box mit Ton behält ihre Farbe und bekommt den Rahmen der
+Hervorhebung. Auch Beteiligte eines Sequenzdiagramms dürfen ein `icon` haben.
+
+## Sequenzdiagramme
+
+Für Protokolle und Abläufe, bei denen die Reihenfolge der Nachrichten die Sache ist: HTTP, TCP-Handshake,
+Login, DNS. Die Beteiligten stehen oben nebeneinander, die Zeit läuft nach unten.
+
+| Feld | Pflicht | Bedeutung |
+|---|---|---|
+| `participants` | ja | 2 bis 5 Beteiligte `{ id, label, icon? }`, von links nach rechts |
+| `messages` | ja | höchstens 10 Nachrichten `{ from, to, label, reply? }` in zeitlicher Reihenfolge |
+| `highlightMessages` | nein | hervorgehobene Nachrichten, ab 1 gezählt |
+
+`from` und `to` sind IDs der Beteiligten (die Beschriftung geht auch). `from` gleich `to` zeichnet eine
+Schleife: etwas, das der Beteiligte bei sich selbst tut. `reply: true` zeichnet eine Antwort gestrichelt.
+
+**Nachricht für Nachricht aufbauen.** Wie bei Tabellen: dasselbe Diagramm (gleiche `id`) in jedem Schritt mit
+einer Nachricht mehr zeigen und die neue hervorheben. Nur die neue wächst vom Absender zum Empfänger.
+
+## Funktionsgraphen
+
+| Feld | Pflicht | Bedeutung |
+|---|---|---|
+| `x` | ja | sichtbarer Bereich `[von, bis]` |
+| `y` | nein | Bereich der y-Achse; ohne Angabe passend gewählt, Polstellen zählen nicht mit |
+| `curves` | ja | 1 bis 3 Kurven `{ fn, label? }` |
+| `points` | nein | höchstens 6 Punkte `{ x, y?, label?, curve? }`; ohne `y` liegt der Punkt auf der Kurve |
+
+`fn` ist ein Term in `x`, z. B. `"x^2 - 2"`, `"2sin(x)"`, `"sqrt(x)"`, `"e^(-x)"`. Erlaubt sind Zahlen,
+`x`, `pi`, `e`, `+ - * / ^`, Klammern und `sin cos tan sqrt abs ln log exp`; der Malpunkt darf fehlen
+(`2x`). Der Player rechnet selbst, ohne `eval`: Alles andere ist kein gültiger Term. Neue Kurven zeichnen
+sich sichtbar; für einen Vergleich denselben Graphen mit einer weiteren Kurve erneut zeigen.
+
+## Quiz
+
+Ein Schritt darf eine Verständnisfrage haben. Der Player liest `say` vor, stellt dann die Frage und wartet,
+bis der Lernende eine Antwort anklickt (oder 1-4 bzw. A-D drückt). "Weiter" oder die Leertaste überspringt.
+
+```json
+{ "id": "s8", "say": "Teste dich kurz selbst.",
+  "quiz": { "question": "Was schickt der Server auf ein SYN?", "options": ["ACK", "SYN-ACK", "Nichts"],
+            "answer": 2, "explain": "Er bestätigt und schickt seine eigene Startnummer mit." } }
+```
+
+| Feld | Pflicht | Bedeutung |
+|---|---|---|
+| `question` | ja | die Frage, kurz und eindeutig |
+| `options` | ja | 2 bis 4 kurze Antworten |
+| `answer` | ja | Nummer der richtigen Antwort, ab 1 gezählt |
+| `explain` | nein | ein Satz, warum, erscheint nach der Antwort |
+
+Bei einer falschen Antwort schickt der Player (wo `onAsk` gesetzt ist) eine Nachricht an Claude, die mit
+`Quiz:` beginnt. Claude erklärt den Denkfehler dann mit `insert_steps` hinter dem Quiz-Schritt. Der
+Player-Stand (`getState().quiz`) zeigt Frage, richtige und gewählte Antwort.
 
 ## Tabellen
 
@@ -149,5 +224,10 @@ Nichts davon bricht die Erklärung ab, alles steht als Warnung in der Konsole:
 | Tabelle ohne `columns` oder `rows` | Tabelle wird übersprungen |
 | Tabellenzeile zu kurz oder zu lang | wird leer aufgefüllt bzw. gekürzt |
 | Hervorhebung außerhalb der Tabelle | wird übersprungen |
+| unbekanntes `icon` oder `tone` | fällt weg, die Box bleibt |
+| Nachricht an unbekannte Beteiligte | Nachricht wird übersprungen |
+| Sequenz mit weniger als 2 Beteiligten | Diagramm wird übersprungen |
+| unlesbarer Term in `plot` | Kurve wird übersprungen, ohne Kurve der ganze Graph |
+| kaputtes `quiz` (z. B. `answer` fehlt) | Quiz fällt weg, der Schritt bleibt |
 | weniger als 4 Schritte | läuft trotzdem |
 | mehr als 20 Schritte | der Rest entfällt |

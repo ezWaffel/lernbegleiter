@@ -1,5 +1,5 @@
 /** Fertige Beispiel-Szenen zum Ausprobieren, jeweils mit einer Beispiel-Nachfrage. */
-import type { Scene, Step } from "./types.js";
+import type { Scene, SceneElement, SequenceElement, Step } from "./types.js";
 
 export interface Example {
   key: string;
@@ -15,14 +15,14 @@ const http: Example = {
       {
         id: "s1",
         say: "Stell dir vor, du tippst eine Adresse in deinen Browser und drückst auf Enter. Der Browser ist das Programm auf deinem Gerät.",
-        show: [{ type: "box", id: "browser", label: "Browser" }],
+        show: [{ type: "box", id: "browser", label: "Browser", icon: "browser" }],
         highlight: ["browser"],
         note: "Alles beginnt bei dir",
       },
       {
         id: "s2",
         say: "Irgendwo anders steht ein zweiter Rechner, auf dem die Webseite liegt. Den nennen wir Server.",
-        show: [{ type: "box", id: "server", label: "Server" }],
+        show: [{ type: "box", id: "server", label: "Server", icon: "server" }],
         highlight: ["server"],
       },
       {
@@ -349,8 +349,8 @@ const cache: Example = {
         id: "s1",
         say: "Ein Besucher ruft eine Seite auf. Im Rechenzentrum nimmt der Webserver die Anfrage entgegen.",
         show: [
-          { type: "box", id: "besucher", label: "Besucher" },
-          { type: "box", id: "web", label: "Webserver", group: "Rechenzentrum" },
+          { type: "box", id: "besucher", label: "Besucher", icon: "person" },
+          { type: "box", id: "web", label: "Webserver", group: "Rechenzentrum", icon: "server" },
           { type: "arrow", id: "a1", from: "besucher", to: "web", label: "Seite bitte" },
         ],
         highlight: ["web"],
@@ -359,7 +359,7 @@ const cache: Example = {
         id: "s2",
         say: "Die Inhalte liegen in einer Datenbank. Sie zu fragen ist gründlich, aber langsam.",
         show: [
-          { type: "box", id: "db", label: "Datenbank", group: "Rechenzentrum" },
+          { type: "box", id: "db", label: "Datenbank", group: "Rechenzentrum", icon: "datenbank", tone: "warn" },
           { type: "arrow", id: "a2", from: "web", to: "db", label: "fragt, 200 ms" },
         ],
         highlight: ["a2"],
@@ -368,7 +368,7 @@ const cache: Example = {
         id: "s3",
         say: "Darum stellt man einen Zwischenspeicher daneben, den Cache. Er merkt sich Antworten, die oft gebraucht werden.",
         show: [
-          { type: "box", id: "cache", label: "Cache", group: "Rechenzentrum" },
+          { type: "box", id: "cache", label: "Cache", group: "Rechenzentrum", icon: "blitz", tone: "good" },
           { type: "label", id: "ram", text: "liegt im Arbeitsspeicher", near: "cache" },
         ],
         highlight: ["cache"],
@@ -530,6 +530,149 @@ const tcpUdp: Example = {
 };
 
 /** Absichtlich fehlerhaft: zeigt, dass nichts abstürzt. */
+const P = [
+  { id: "client", label: "Client", icon: "computer" },
+  { id: "server", label: "Server", icon: "server" },
+];
+const SYN = { from: "client", to: "server", label: "SYN" };
+const SYNACK = { from: "server", to: "client", label: "SYN-ACK", reply: true };
+const ACK = { from: "client", to: "server", label: "ACK" };
+const DATA = { from: "client", to: "server", label: "GET /index.html" };
+const seq = (messages: SequenceElement["messages"], highlightMessages?: number[]): SceneElement => ({
+  type: "sequence",
+  id: "hs",
+  participants: P,
+  messages,
+  ...(highlightMessages ? { highlightMessages } : {}),
+});
+
+const handshake: Example = {
+  key: "handshake",
+  scene: {
+    topic: "Der TCP-Handshake",
+    steps: [
+      {
+        id: "s1",
+        say: "Bevor zwei Rechner über TCP Daten austauschen, begrüßen sie sich. Links der Client, rechts der Server, und die Zeit läuft nach unten.",
+        show: [seq([])],
+        note: "Zeit läuft von oben nach unten",
+      },
+      {
+        id: "s2",
+        say: "Zuerst schickt der Client ein SYN. Das heißt so viel wie: Ich möchte mich verbinden, hier ist meine Startnummer.",
+        show: [seq([SYN], [1])],
+      },
+      {
+        id: "s3",
+        say: "Der Server antwortet mit SYN-ACK. Er bestätigt die Nummer des Clients und schickt seine eigene mit.",
+        show: [seq([SYN, SYNACK], [2])],
+      },
+      {
+        id: "s4",
+        say: "Zum Schluss bestätigt der Client mit ACK. Jetzt wissen beide, dass der andere sie hört.",
+        show: [seq([SYN, SYNACK, ACK], [3])],
+        note: "Drei Nachrichten: SYN, SYN-ACK, ACK",
+      },
+      {
+        id: "s5",
+        say: "Erst danach fließen die eigentlichen Daten, zum Beispiel eine Anfrage nach einer Webseite.",
+        show: [seq([SYN, SYNACK, ACK, DATA], [4])],
+      },
+      {
+        id: "s6",
+        say: "Teste dich kurz selbst. Wähle die richtige Antwort.",
+        show: [seq([SYN, SYNACK, ACK, DATA])],
+        quiz: {
+          question: "Was schickt der Server als Antwort auf das SYN?",
+          options: ["ACK", "SYN-ACK", "Gleich die Webseite", "Nichts"],
+          answer: 2,
+          explain: "Er bestätigt die Anfrage und schickt seine eigene Startnummer mit.",
+        },
+      },
+    ],
+  },
+  insert: {
+    afterStepId: "s3",
+    question: "Wozu die Startnummern?",
+    steps: [
+      {
+        id: "q1",
+        say: "Mit den Nummern zählen beide ihre Pakete. So merkt der Empfänger, wenn eins fehlt oder in falscher Reihenfolge kommt.",
+        show: [{ type: "label", id: "nr", text: "Nummern zum Mitzählen", near: "hs" }],
+        highlight: ["hs"],
+      },
+      { id: "q2", say: "Darum tauschen sie die Nummern gleich zu Beginn aus.", hide: ["nr"] },
+    ],
+  },
+};
+
+const funktion: Example = {
+  key: "funktion",
+  scene: {
+    topic: "Nullstellen einer Parabel",
+    steps: [
+      {
+        id: "s1",
+        say: "Hier siehst du die Funktion f von x gleich x Quadrat minus zwei. Ihr Graph ist eine nach oben geöffnete Parabel.",
+        show: [{ type: "plot", id: "g", x: [-3, 3], curves: [{ fn: "x^2 - 2", label: "f(x) = x² − 2" }] }],
+        note: "Eine Parabel",
+      },
+      {
+        id: "s2",
+        say: "Der tiefste Punkt liegt bei x gleich null. Dort hat die Funktion den Wert minus zwei.",
+        show: [{ type: "plot", id: "g", x: [-3, 3], curves: [{ fn: "x^2 - 2", label: "f(x) = x² − 2" }], points: [{ x: 0, label: "Scheitel" }] }],
+        highlight: ["g"],
+      },
+      {
+        id: "s3",
+        say: "Nullstellen sind die Stellen, an denen der Graph die x-Achse schneidet. Hier sind es zwei, bei plus und minus Wurzel zwei.",
+        show: [
+          { type: "plot", id: "g", x: [-3, 3], curves: [{ fn: "x^2 - 2", label: "f(x) = x² − 2" }], points: [{ x: -1.414, label: "−√2" }, { x: 1.414, label: "√2" }] },
+          { type: "formula", id: "f", latex: "x^2 - 2 = 0 \\Rightarrow x = \\pm\\sqrt{2}" },
+        ],
+        note: "f(x) = 0 heißt: Nullstelle",
+      },
+      {
+        id: "s4",
+        say: "Zum Vergleich die Parabel x Quadrat plus eins. Sie liegt ganz über der Achse und hat deshalb keine Nullstelle.",
+        hide: ["f"],
+        show: [
+          {
+            type: "plot",
+            id: "g",
+            x: [-3, 3],
+            curves: [
+              { fn: "x^2 - 2", label: "f(x) = x² − 2" },
+              { fn: "x^2 + 1", label: "g(x) = x² + 1" },
+            ],
+          },
+        ],
+      },
+      {
+        id: "s5",
+        say: "Eine kurze Frage zum Schluss.",
+        quiz: {
+          question: "Wie viele Nullstellen hat g(x) = x² + 1?",
+          options: ["Keine", "Eine", "Zwei"],
+          answer: 1,
+          explain: "x² ist nie negativ, also ist x² + 1 immer mindestens 1.",
+        },
+      },
+    ],
+  },
+  insert: {
+    afterStepId: "s3",
+    question: "Warum genau zwei?",
+    steps: [
+      {
+        id: "q1",
+        say: "Weil sowohl Wurzel zwei als auch minus Wurzel zwei zum Quadrat genau zwei ergeben. Die Parabel ist symmetrisch.",
+        highlight: ["g"],
+      },
+    ],
+  },
+};
+
 export const BROKEN_SCENE: unknown = {
   topic: "Kaputte Szene",
   steps: [
@@ -549,4 +692,4 @@ export const BROKEN_SCENE: unknown = {
   ],
 };
 
-export const EXAMPLES: readonly Example[] = [http, bubblesort, pythagoras, rekursion, cache, tcpUdp];
+export const EXAMPLES: readonly Example[] = [http, bubblesort, pythagoras, rekursion, cache, tcpUdp, handshake, funktion];

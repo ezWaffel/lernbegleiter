@@ -1,7 +1,7 @@
 {
   "name": "@lernbegleiter/desktop",
   "productName": "Lernbegleiter",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Der Lernbegleiter als Desktop-App: Claude (über Claude Code und dein Abo) erklärt, der Player zeichnet und spricht.",
   "main": "dist/main.cjs",
@@ -12,8 +12,8 @@
     "web": "node dist/web.cjs"
   },
   "dependencies": {
-    "@lernbegleiter/player": "0.1.0",
-    "@lernbegleiter/server": "0.1.0",
+    "@lernbegleiter/player": "0.3.0",
+    "@lernbegleiter/server": "0.3.0",
     "@modelcontextprotocol/sdk": "^1.32.2"
   },
   "devDependencies": {

@@ -3,7 +3,7 @@
  * Weiß nichts über seine Umgebung: kein MCP, kein Backend. Netzwerk nur, wenn jemand eine Stimme
  * wählt, die das braucht (Thorsten lädt einmalig sein Modell).
  */
-import { layoutVisual, findRows, type Direction, type Layout, type LayoutOptions, type Panel } from "./layout.js";
+import { layoutVisual, findRows, isBlock, type Direction, type Layout, type LayoutOptions, type Panel } from "./layout.js";
 import { cleanScene, computeVisual, countWords, describeElement, estimateMs, insertSteps as insertInto, splitSentences } from "./model.js";
 import { Renderer } from "./renderer.js";
 import { clampVolume, WebSpeech, type SpeechDriver, type Utterance } from "./speech.js";
@@ -113,6 +113,12 @@ export class ExplanationPlayer {
   #utterance: Utterance | null = null;
   #cancelWait: (() => void) | null = null;
   #askWasPlaying = false;
+  /** Schritt, dessen Quiz gerade gestellt ist. */
+  #quizFor: string | null = null;
+  /** Gegebene Antworten je Schritt (ab 1). */
+  readonly #answers = new Map<string, number>();
+  /** Quizfragen, die beantwortet oder übersprungen sind. */
+  readonly #quizDone = new Set<string>();
   #warned = new Set<string>();
   #theme: Theme = "auto";
   #destroyed = false;
@@ -153,6 +159,16 @@ export class ExplanationPlayer {
         <div class="measure" data-ui="measure" aria-hidden="true"></div>
       </div>
       <p class="caption" data-ui="caption" aria-live="polite" aria-atomic="true"></p>
+      <div class="quiz" data-ui="quiz" role="group" aria-labelledby="lb-quiz-q" hidden>
+        <p class="quiz-label">Kurze Frage</p>
+        <p class="quiz-q" id="lb-quiz-q" data-ui="quizQuestion"></p>
+        <div class="quiz-options" data-ui="quizOptions"></div>
+        <p class="quiz-feedback" data-ui="quizFeedback" role="status" aria-live="polite"></p>
+        <div class="row">
+          <button type="button" class="primary" data-ui="quizNext" hidden>Weiter</button>
+          <button type="button" class="secondary" data-ui="quizSkip">Überspringen</button>
+        </div>
+      </div>
       <div class="progress" data-ui="progress" role="group" aria-label="Schritte"></div>
       <div class="controls" role="group" aria-label="Steuerung">
         <button type="button" class="ctl" data-ui="prev" aria-label="Schritt zurück" title="Schritt zurück (Pfeil links)">${ICONS.prev}</button>
@@ -224,6 +240,9 @@ export class ExplanationPlayer {
     this.#tailOf = null;
     this.#waiting = false;
     this.#closeAsk();
+    this.#answers.clear();
+    this.#quizDone.clear();
+    this.#closeQuiz();
     warnings.forEach((w) => this.#warn(w));
     this.#buildMarks();
     if (value.steps.length) this.#cover("start");
@@ -300,11 +319,18 @@ export class ExplanationPlayer {
   resume(): void {
     // Meist aus einem Klick: jetzt darf der Browser den Ton freigeben.
     if (this.#status !== "playing") this.#speech.unlock?.();
-    if (this.#status === "ready") this.#go(0, true);
-    else if (this.#status === "ended") {
+    if (this.#status === "ready" || this.#status === "ended") {
+      // Von vorn: die Quizfragen werden wieder gestellt.
       this.#return = null;
+      this.#quizDone.clear();
+      this.#answers.clear();
       this.#go(0, true);
     } else if (this.#status === "paused") {
+      // Weiter, während ein Quiz offen ist, heißt: überspringen (oder nach der Antwort weiter).
+      if (this.#quizFor) {
+        this.#quizDone.add(this.#quizFor);
+        this.#closeQuiz();
+      }
       this.#waiting = false;
       this.#closeAsk();
       this.#status = "playing";
@@ -355,6 +381,7 @@ export class ExplanationPlayer {
       volume: this.#volume,
       rate: this.#rate,
       waitingForAnswer: this.#waiting,
+      quiz: this.#quizState(),
     };
   }
 
@@ -417,6 +444,17 @@ export class ExplanationPlayer {
     this.#root.dataset.theme = dark ? "dark" : "light";
   }
 
+  /**
+   * Die Einstellungen der aktuellen Stimme haben sich außerhalb des Players geändert (zum Beispiel in den
+   * Einstellungen einer App): neu laden, oder zur Vorgabe zurück, wenn sie nicht mehr eingerichtet ist.
+   */
+  reloadVoice(): void {
+    const choice = this.#voices.find((v) => v.id === this.#voiceId);
+    if (!choice || choice === this.#voices[0] || this.#destroyed) return;
+    if (choice.isReady && !choice.isReady()) return this.#fallback(`${choice.label} ist nicht mehr eingerichtet.`);
+    void this.#chooseVoice(choice.id, false, true);
+  }
+
   destroy(): void {
     this.#destroyed = true;
     this.#halt();
@@ -448,6 +486,7 @@ export class ExplanationPlayer {
     this.#status = play ? "playing" : "paused";
     this.#waiting = false;
     this.#closeAsk();
+    this.#closeQuiz();
     this.#cover(null);
     this.#sentences = splitSentences(this.#steps[index]!.say);
     this.#sentence = 0;
@@ -508,6 +547,11 @@ export class ExplanationPlayer {
     this.#sentence = list.length;
     await this.#sleep(180);
     if (run !== this.#run) return;
+    const step = this.#steps[this.#index]!;
+    if (step.quiz && !this.#tailOf && !this.#quizDone.has(step.id)) {
+      this.#openQuiz();
+      return;
+    }
     this.#advance();
   }
 
@@ -629,11 +673,11 @@ export class ExplanationPlayer {
   }
 
   /** Wechselt die Stimme. Eine neue Stimme spricht erst, wenn sie fertig geladen ist; bis dahin die alte. */
-  async #chooseVoice(id: string, reconfigure = false): Promise<void> {
+  async #chooseVoice(id: string, reconfigure = false, reload = false): Promise<void> {
     const choice = this.#voices.find((v) => v.id === id) ?? this.#voices[0]!;
     const job = ++this.#voiceJob;
     (this.#ui.voice as HTMLSelectElement).value = choice.id;
-    let force = false;
+    let force = reload;
     if (choice.configure && (reconfigure || !choice.isReady?.())) {
       const ok = await this.#configure(choice);
       if (job !== this.#voiceJob || this.#destroyed) return;
@@ -767,7 +811,7 @@ export class ExplanationPlayer {
         tries.push({ options, layouts, min: Math.min(...fits), fit: fits.reduce((a, b) => a + b, 0) / fits.length });
       };
       await attempt("RIGHT", "below");
-      const loose = visuals.some((v) => v.elements.some((e) => e.type === "code" || e.type === "formula" || e.type === "table"));
+      const loose = visuals.some((v) => v.elements.some(isBlock));
       if (tries[0]!.min < 0.95 && loose) await attempt("RIGHT", "right");
       // Von links nach rechts ist der Normalfall; nach unten nur, wenn es sonst unlesbar klein würde.
       if (Math.max(...tries.map((t) => t.min)) < 0.78) {
@@ -848,6 +892,8 @@ export class ExplanationPlayer {
     click(u.voiceSetup!, () => {
       if (u.setup!.hidden) void this.#chooseVoice(voice.value, true);
     });
+    click(u.quizNext!, () => this.resume());
+    click(u.quizSkip!, () => this.resume());
     u.askOpen!.hidden = !this.#o.onAsk;
     click(u.askOpen!, () => (u.ask!.hidden ? this.#openAsk() : this.#cancelAsk()));
     click(u.askCancel!, () => this.#cancelAsk());
@@ -871,7 +917,11 @@ export class ExplanationPlayer {
       const at = e.composedPath()[0] as HTMLElement | undefined;
       const tag = at?.tagName ?? "";
       if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag) || at?.isContentEditable) return;
-      if (e.key === " " || e.key === "Spacebar") {
+      const quizKey = this.#quizFor && !this.#answers.has(this.#quizFor) ? "1234abcd".indexOf(e.key.toLowerCase()) : -1;
+      if (quizKey >= 0) {
+        const buttons = [...this.#ui.quizOptions!.children] as HTMLButtonElement[];
+        buttons[quizKey % 4]?.click();
+      } else if (e.key === " " || e.key === "Spacebar") {
         if (tag === "BUTTON" || tag === "A" || tag === "SUMMARY") return; // der Knopf selbst ist gemeint
         this.#toggle();
       } else if (e.key === "ArrowRight") this.next();
@@ -956,6 +1006,109 @@ export class ExplanationPlayer {
     }
     if (r.message) this.#notice(r.message, "ask");
     this.#paint();
+  }
+
+  // ---------------------------------------------------------------- Quiz
+
+  #quizState(): PlayerState["quiz"] {
+    const step = this.#quizFor ? this.#steps.find((s) => s.id === this.#quizFor) : undefined;
+    if (!step?.quiz) return null;
+    return { stepId: step.id, question: step.quiz.question, options: step.quiz.options, answer: step.quiz.answer, chosen: this.#answers.get(step.id) ?? null };
+  }
+
+  /** Stellt das Quiz des aktuellen Schritts und wartet auf eine Antwort. */
+  #openQuiz(): void {
+    const step = this.#steps[this.#index]!;
+    const quiz = step.quiz!;
+    const u = this.#ui;
+    this.#quizFor = step.id;
+    this.#status = "paused";
+    u.quizQuestion!.textContent = quiz.question;
+    u.quizFeedback!.textContent = "";
+    u.quizFeedback!.className = "quiz-feedback";
+    u.quizNext!.hidden = true;
+    u.quizSkip!.hidden = false;
+    u.quizSkip!.textContent = "Überspringen";
+    u.quizOptions!.replaceChildren(
+      ...quiz.options.map((text, i) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "quiz-option";
+        const key = document.createElement("span");
+        key.className = "key";
+        key.textContent = "ABCD"[i]!;
+        key.setAttribute("aria-hidden", "true");
+        const label = document.createElement("span");
+        label.textContent = text;
+        b.append(key, label);
+        b.addEventListener("click", () => void this.#answerQuiz(i + 1));
+        return b;
+      }),
+    );
+    u.quiz!.hidden = false;
+    this.#paint();
+    // Nur in den Player holen, wenn er ohnehin den Fokus hat: sonst springt die Seite.
+    const active = (this.#root.getRootNode() as ShadowRoot | Document).activeElement;
+    if (active && this.#root.contains(active)) (u.quizOptions!.firstElementChild as HTMLElement | null)?.focus({ preventScroll: true });
+  }
+
+  async #answerQuiz(choice: number): Promise<void> {
+    const id = this.#quizFor;
+    const step = id ? this.#steps.find((s) => s.id === id) : undefined;
+    if (!id || !step?.quiz || this.#answers.has(id)) return;
+    const quiz = step.quiz;
+    const u = this.#ui;
+    this.#answers.set(id, choice);
+    this.#quizDone.add(id);
+    const right = choice === quiz.answer;
+    [...u.quizOptions!.children].forEach((b, i) => {
+      const button = b as HTMLButtonElement;
+      button.disabled = true;
+      button.classList.toggle("right", i + 1 === quiz.answer);
+      button.classList.toggle("wrong", i + 1 === choice && !right);
+      if (i + 1 === choice) button.setAttribute("aria-label", `${quiz.options[i]} (deine Antwort, ${right ? "richtig" : "falsch"})`);
+      else if (i + 1 === quiz.answer) button.setAttribute("aria-label", `${quiz.options[i]} (richtig)`);
+    });
+    const correct = quiz.options[quiz.answer - 1]!;
+    u.quizFeedback!.className = `quiz-feedback ${right ? "right" : "wrong"}`;
+    u.quizFeedback!.textContent = right ? `Richtig!${quiz.explain ? ` ${quiz.explain}` : ""}` : `Nicht ganz. Richtig ist „${correct}“.${quiz.explain ? ` ${quiz.explain}` : ""}`;
+    u.quizNext!.hidden = false;
+    u.quizSkip!.hidden = true;
+    this.#emit();
+    if (!right && this.#o.onAsk) {
+      // Claude erklärt den Denkfehler und schiebt die Erklärung direkt hinter diesen Schritt ein.
+      u.quizNext!.textContent = "Weiter ohne Erklärung";
+      u.quizFeedback!.textContent += " Die Erklärung kommt gleich.";
+      const question =
+        `Quiz: Bei der Frage „${quiz.question}“ habe ich „${quiz.options[choice - 1]}“ gewählt, richtig ist „${correct}“. ` +
+        `Erklär mir bitte kurz, warum meine Antwort nicht stimmt (insert_steps nach Schritt "${id}").`;
+      const stepCount = this.#steps.length;
+      this.#waiting = true;
+      let r: AskResult;
+      try {
+        r = await this.#o.onAsk(question, this.getState());
+      } catch (error) {
+        console.warn("[Lernbegleiter] Quiz-Rückfrage konnte nicht gesendet werden:", error);
+        r = { ok: false };
+      }
+      if (this.#steps.length !== stepCount || this.#quizFor !== id) return; // die Erklärung läuft schon
+      if (!r.ok) {
+        this.#waiting = false;
+        u.quizFeedback!.textContent = u.quizFeedback!.textContent!.replace(" Die Erklärung kommt gleich.", "");
+        u.quizNext!.textContent = "Weiter";
+        if (r.message) this.#notice(r.message, "ask");
+      }
+      this.#paint();
+    } else {
+      u.quizNext!.textContent = "Weiter";
+      (u.quizNext as HTMLButtonElement).focus({ preventScroll: true });
+    }
+  }
+
+  #closeQuiz(): void {
+    this.#quizFor = null;
+    const q = this.#ui.quiz;
+    if (q) q.hidden = true;
   }
 
   #cover(kind: "start" | "message" | null, text = ""): void {

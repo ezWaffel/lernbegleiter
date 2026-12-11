@@ -20,15 +20,33 @@ export interface Step {
   highlight?: string[];
   /** Kurzer Text unten im Bild, höchstens 60 Zeichen. */
   note?: string;
+  /** Eine Quizfrage, die nach dem Vorlesen gestellt wird. Der Player wartet auf die Antwort. */
+  quiz?: Quiz;
 }
 
-export type SceneElement = BoxElement | ArrowElement | LabelElement | FormulaElement | CodeElement | TableElement;
+export interface Quiz {
+  question: string;
+  /** 2 bis 4 Antworten. */
+  options: string[];
+  /** Die richtige Antwort, ab 1 gezählt. */
+  answer: number;
+  /** Optional: kurze Begründung, die nach der Antwort erscheint. */
+  explain?: string;
+}
+
+export type SceneElement = BoxElement | ArrowElement | LabelElement | FormulaElement | CodeElement | TableElement | SequenceElement | PlotElement;
+
+/** Bedeutung einer Box: gut, schlecht, Vorsicht, Hinweis. Farben setzt der Player. */
+export type Tone = "good" | "bad" | "warn" | "info";
 
 export interface BoxElement {
   type: "box";
   id: string;
   label: string;
   group?: string;
+  /** Ein Symbol aus der festen Liste (ICON_NAMES). */
+  icon?: string;
+  tone?: Tone;
 }
 export interface ArrowElement {
   type: "arrow";
@@ -69,6 +87,31 @@ export interface TableElement {
   highlightCells?: [number, number][];
 }
 
+/** Ein Sequenzdiagramm: Beteiligte nebeneinander, Nachrichten von oben nach unten. */
+export interface SequenceElement {
+  type: "sequence";
+  id: string;
+  /** 2 bis 5 Beteiligte. */
+  participants: { id: string; label: string; icon?: string }[];
+  /** Höchstens 10 Nachrichten in zeitlicher Reihenfolge. from/to sind IDs der Beteiligten. */
+  messages: { from: string; to: string; label: string; reply?: boolean }[];
+  /** Hervorgehobene Nachrichten, ab 1 gezählt. */
+  highlightMessages?: number[];
+}
+
+/** Ein Funktionsgraph mit 1 bis 3 Kurven und markierten Punkten. */
+export interface PlotElement {
+  type: "plot";
+  id: string;
+  /** Sichtbarer Bereich der x-Achse [von, bis]. */
+  x: [number, number];
+  /** Optional: Bereich der y-Achse, sonst automatisch. */
+  y?: [number, number];
+  curves: { fn: string; label?: string }[];
+  /** Markierte Punkte. Ohne y liegt der Punkt auf der Kurve `curve` (ab 1, Vorgabe 1). */
+  points?: { x: number; y?: number; label?: string; curve?: number }[];
+}
+
 export type ElementType = SceneElement["type"];
 
 /** Was nach einem Schritt im Bild zu sehen ist. */
@@ -104,4 +147,6 @@ export interface PlayerState {
   rate: Rate;
   /** true, wenn der Player wegen einer Frage angehalten wurde. */
   waitingForAnswer: boolean;
+  /** Das Quiz des aktuellen Schritts, sobald es gestellt ist. */
+  quiz: { stepId: string; question: string; options: string[]; answer: number; chosen: number | null } | null;
 }

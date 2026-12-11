@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { EXAMPLES } from "../dist/examples.js";
 import { launch, serveDemo, watchdog } from "../../server/test/browser.mjs";
-import { LIST, STRESS, TABLES } from "./scenes.mjs";
+import { LIST, MODULES, STRESS, TABLES } from "./scenes.mjs";
 
 watchdog(400);
 const shots = process.argv[2];
@@ -23,7 +23,7 @@ function inspect() {
   for (const f of shadow.querySelectorAll("foreignObject math, foreignObject .formula-raw")) {
     items.push({ name: f.textContent.slice(0, 20), r: R(f), root: f.closest("g") });
   }
-  const boxes = [...shadow.querySelectorAll(".box, .code-block, .formula-block, .table-block")].map((g) => ({
+  const boxes = [...shadow.querySelectorAll(".box, .code-block, .formula-block, .table-block, .seq-block .actor")].map((g) => ({
     name: g.textContent.slice(0, 16),
     r: R(g.querySelector("rect")),
     root: g,
@@ -81,7 +81,7 @@ try {
     await page.goto(demo.url);
     await page.waitForFunction(() => window.player);
     const loaded = requests.length;
-    const scenes = [...EXAMPLES.map((e) => [e.key, e.scene, e.insert]), ["stress", STRESS, null], ["liste", LIST, null], ["tabellen", TABLES, null]];
+    const scenes = [...EXAMPLES.map((e) => [e.key, e.scene, e.insert]), ["stress", STRESS, null], ["liste", LIST, null], ["tabellen", TABLES, null], ["bausteine", MODULES, null]];
     for (const [key, scene, insert] of scenes) {
       await page.evaluate((s) => void window.player.playScene(s), scene);
       await page.waitForTimeout(400);
