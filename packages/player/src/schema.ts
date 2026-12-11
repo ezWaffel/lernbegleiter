@@ -3,7 +3,11 @@
  * Eingabe-Schema der Werkzeuge und sind die einzige Anleitung, die das Modell bekommt.
  */
 import * as z from "zod";
-import { MAX_NOTE, MAX_STEPS, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS, MIN_STEPS } from "./model.js";
+import { ICON_NAMES, MAX_CURVES, MAX_MESSAGES, MAX_NOTE, MAX_PARTICIPANTS, MAX_POINTS, MAX_QUIZ_OPTIONS, MAX_STEPS, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS, MIN_STEPS, TONES } from "./model.js";
+
+const IconSchema = z
+  .enum(ICON_NAMES as [string, ...string[]])
+  .describe("Optional: ein Symbol aus dieser festen Liste. Nur, wenn es das Ding sofort erkennbar macht; nicht jede Box braucht eins.");
 
 const elementId = (beispiel: string) =>
   z
@@ -30,6 +34,14 @@ export const BoxSchema = z
         "Optional: Name eines gemeinsamen Rahmens. Boxen mit demselben group-Wert stehen zusammen in einem Rahmen mit diesem Titel. " +
           "Für Listen und Arrays: alle Zellen in dieselbe Gruppe, in der gewünschten Reihenfolge; sie erscheinen nebeneinander. " +
           "Zum TAUSCHEN zweier Zellen beide Boxen im selben Schritt erneut zeigen, in der NEUEN Reihenfolge - sie wandern dann sichtbar auf den Platz der jeweils anderen.",
+      ),
+    icon: IconSchema.optional(),
+    tone: z
+      .enum(TONES as [string, ...string[]])
+      .optional()
+      .describe(
+        'Optional: Bedeutung der Box, der Player färbt sie passend. "good" = richtig, sicher, erwünscht; "bad" = falsch, Fehler, Gefahr; ' +
+          '"warn" = Vorsicht, Engpass, langsam; "info" = neutraler Hinweis. Sparsam: nur, wenn die Bewertung selbst die Aussage ist. Um sie zu ändern, die Box mit gleicher id erneut zeigen.',
       ),
   })
   .describe("Ein Baustein: ein Ding, ein Beteiligter, ein Zustand, eine Array-Zelle. Wird automatisch platziert.");
@@ -114,9 +126,103 @@ export const TableSchema = z
       "eine Wertetabelle, ein Zustand pro Durchlauf. Für Abläufe, Beziehungen und Aufbau stattdessen Boxen und Pfeile. Höchstens eine Tabelle gleichzeitig im Bild.",
   );
 
+export const SequenceSchema = z
+  .object({
+    type: z.literal("sequence"),
+    id: elementId("ablauf"),
+    participants: z
+      .array(
+        z.object({
+          id: z.string().min(1).max(40).describe('Kurze ID, z. B. "client". Nachrichten sprechen den Beteiligten darüber an.'),
+          label: z.string().min(1).max(30).describe('Name, 1-2 Wörter, z. B. "Browser".'),
+          icon: IconSchema.optional(),
+        }),
+      )
+      .min(2)
+      .max(MAX_PARTICIPANTS)
+      .describe(`2-${MAX_PARTICIPANTS} Beteiligte, von links nach rechts.`),
+    messages: z
+      .array(
+        z.object({
+          from: z.string().min(1).describe("ID des Absenders (aus participants)."),
+          to: z.string().min(1).describe("ID des Empfängers. Gleich from: etwas, das der Beteiligte bei sich selbst tut."),
+          label: z.string().max(40).describe('Was geschickt wird, höchstens ein paar Wörter, z. B. "SYN" oder "GET /".'),
+          reply: z.boolean().optional().describe("Optional: true für eine Antwort, wird gestrichelt gezeichnet."),
+        }),
+      )
+      .max(MAX_MESSAGES)
+      .describe(
+        `Die Nachrichten in zeitlicher Reihenfolge, von oben nach unten, höchstens ${MAX_MESSAGES}. ` +
+          "Das Diagramm WÄCHST: Zeige es zuerst mit wenigen (oder keinen) Nachrichten und in späteren Schritten mit gleicher id und der um 1-2 Nachrichten verlängerten Liste. " +
+          "Die bisherigen Nachrichten immer mit aufführen, sonst verschwinden sie.",
+      ),
+    highlightMessages: z.array(position("Nummer einer Nachricht")).max(MAX_MESSAGES).optional().describe("Optional: hervorgehobene Nachrichten, ab 1 gezählt."),
+  })
+  .describe(
+    "Ein Sequenzdiagramm: Beteiligte oben, Zeitachse nach unten, Nachrichten als Pfeile in zeitlicher Reihenfolge. " +
+      "Für Protokolle und Abläufe, bei denen die REIHENFOLGE von Nachrichten die Sache ist: HTTP, TCP-Handshake, Login, DNS, Bestellung. Nicht zusätzlich Boxen und Pfeile für dieselben Beteiligten.",
+  );
+
+export const PlotSchema = z
+  .object({
+    type: z.literal("plot"),
+    id: elementId("graph"),
+    x: z.tuple([z.number(), z.number()]).describe("Sichtbarer Bereich der x-Achse [von, bis], z. B. [-3, 3]."),
+    y: z.tuple([z.number(), z.number()]).optional().describe("Optional: Bereich der y-Achse [von, bis]. Ohne Angabe passend gewählt."),
+    curves: z
+      .array(
+        z.object({
+          fn: z
+            .string()
+            .min(1)
+            .max(120)
+            .describe('Funktionsterm in x, z. B. "x^2 - 2", "2*sin(x)", "sqrt(x)", "e^(-x)". Erlaubt: Zahlen, x, pi, e, + - * / ^, Klammern, sin cos tan sqrt abs ln log exp.'),
+          label: z.string().max(30).optional().describe('Optional: Name der Kurve, z. B. "f(x) = x²".'),
+        }),
+      )
+      .min(1)
+      .max(MAX_CURVES)
+      .describe(`1-${MAX_CURVES} Kurven. Für einen Vergleich denselben Graphen (gleiche id) später mit einer weiteren Kurve erneut zeigen; die neue wird dazugezeichnet.`),
+    points: z
+      .array(
+        z.object({
+          x: z.number().describe("x-Wert des Punkts."),
+          y: z.number().optional().describe("Optional: y-Wert. Ohne Angabe liegt der Punkt auf der Kurve."),
+          label: z.string().max(30).optional().describe('Optional: kurze Beschriftung, z. B. "Nullstelle".'),
+          curve: z.number().int().min(1).max(MAX_CURVES).optional().describe("Optional: auf welcher Kurve (ab 1), Vorgabe 1."),
+        }),
+      )
+      .max(MAX_POINTS)
+      .optional()
+      .describe(`Optional: höchstens ${MAX_POINTS} markierte Punkte (Nullstellen, Schnittpunkte, Hoch- und Tiefpunkte).`),
+  })
+  .describe(
+    "Ein Funktionsgraph mit Achsen; die Kurve zeichnet sich sichtbar. Für Funktionen, Wachstum, Zusammenhänge zweier Größen. " +
+      "Die Formel trotzdem im say-Text in Worten sagen.",
+  );
+
 export const ElementSchema = z
-  .discriminatedUnion("type", [BoxSchema, ArrowSchema, LabelSchema, FormulaSchema, CodeSchema, TableSchema])
-  .describe('Genau eines von: box, arrow, label, formula, code, table. Andere Typen gibt es nicht. Koordinaten, Farben und Größen gibt es nicht - das Layout macht der Player.');
+  .discriminatedUnion("type", [BoxSchema, ArrowSchema, LabelSchema, FormulaSchema, CodeSchema, TableSchema, SequenceSchema, PlotSchema])
+  .describe(
+    "Genau eines von: box, arrow, label, formula, code, table, sequence, plot. Andere Typen gibt es nicht. Koordinaten, Farben und Größen gibt es nicht - das Layout macht der Player.",
+  );
+
+export const QuizSchema = z
+  .object({
+    question: z.string().min(1).max(160).describe('Die Frage, kurz und eindeutig, z. B. "Was schickt der Server nach dem SYN?".'),
+    options: z
+      .array(z.string().min(1).max(60).describe("Eine Antwort, höchstens ein paar Wörter."))
+      .min(2)
+      .max(MAX_QUIZ_OPTIONS)
+      .describe(`2-${MAX_QUIZ_OPTIONS} Antworten. Genau eine ist richtig, die anderen sind typische Denkfehler.`),
+    answer: z.number().int().min(1).max(MAX_QUIZ_OPTIONS).describe("Nummer der richtigen Antwort, ab 1 gezählt."),
+    explain: z.string().max(200).optional().describe("Optional: ein Satz, warum die richtige Antwort stimmt. Erscheint nach der Antwort."),
+  })
+  .describe(
+    "Optional: eine Verständnisfrage. Der Player liest say vor, stellt dann die Frage und wartet, bis der Lernende eine Antwort anklickt. " +
+      "Bei einer falschen Antwort bekommst du eine Rückfrage und erklärst mit insert_steps. Höchstens 1-2 Quizfragen pro Szene, am besten im vorletzten oder letzten Schritt. " +
+      "Der say-Text dieses Schritts kündigt die Frage an, liest aber die Antworten nicht vor.",
+  );
 
 const EXAMPLE_STEPS = [
   {
@@ -195,6 +301,7 @@ export const StepSchema = z
       .max(MAX_NOTE)
       .optional()
       .describe(`Optional: Merksatz unten im Bild, höchstens ${MAX_NOTE} Zeichen. Gilt nur für diesen Schritt.`),
+    quiz: QuizSchema.optional(),
   })
   .describe("Ein Schritt der Erklärung: ein Gedanke, gesprochen und gleichzeitig gezeigt.");
 

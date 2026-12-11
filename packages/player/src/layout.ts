@@ -4,7 +4,8 @@
  */
 import type { ElkExtendedEdge, ElkNode, ElkPort } from "elkjs/lib/elk-api.js";
 import ELK from "elkjs/lib/elk.bundled.js";
-import type { ArrowElement, BoxElement, CodeElement, FormulaElement, LabelElement, Step, TableElement, Visual } from "./types.js";
+import { compileExpression } from "./mathexpr.js";
+import type { ArrowElement, BoxElement, CodeElement, FormulaElement, LabelElement, PlotElement, SequenceElement, Step, TableElement, Visual } from "./types.js";
 
 export type TextStyle = "box" | "label" | "edge" | "group" | "code" | "cell" | "head";
 export interface Point {
@@ -33,6 +34,31 @@ export interface TablePlan {
   /** Umbrochene Zeilen jeder Zelle: cells[zeile][spalte]. */
   cells: string[][][];
 }
+/** Sequenzdiagramm, relativ zur linken oberen Ecke. */
+export interface SequencePlan {
+  w: number;
+  h: number;
+  /** Höhe der Kopf-Boxen. */
+  head: number;
+  /** Je Beteiligtem: Mitte, Breite der Kopf-Box, umbrochener Name. */
+  cols: { x: number; w: number; lines: string[] }[];
+  /** Je Nachricht: Höhe der Pfeillinie, umbrochene Beschriftung und deren Breite. */
+  rows: { y: number; lines: string[]; labelW: number }[];
+}
+/** Funktionsgraph, relativ zur linken oberen Ecke. */
+export interface PlotPlan {
+  w: number;
+  h: number;
+  /** Die Zeichenfläche innerhalb der Achsen. */
+  area: Rect;
+  xTicks: { pos: number; text: string }[];
+  yTicks: { pos: number; text: string }[];
+  /** Wo die Achsen x = 0 und y = 0 liegen, falls sichtbar. */
+  zeroX: number | null;
+  zeroY: number | null;
+  curves: { d: string; legend: TextRect | null }[];
+  points: { x: number; y: number; curve: number; label: TextRect | null }[];
+}
 export interface Layout {
   boxes: Map<string, TextRect>;
   groups: Map<string, Rect & { title: string[] }>;
@@ -40,6 +66,8 @@ export interface Layout {
   labels: Map<string, TextRect>;
   blocks: Map<string, TextRect>;
   tables: Map<string, TablePlan>;
+  sequences: Map<string, SequencePlan>;
+  plots: Map<string, PlotPlan>;
   width: number;
   height: number;
 }
@@ -67,6 +95,9 @@ const GAP = 24;
 export const CODE_PAD = 14;
 export const CELL_PAD_X = 12;
 export const CELL_PAD_Y = 7;
+/** Platz für ein Symbol links in einer Box: 18 px Symbol und 8 px Abstand. */
+export const ICON_W = 26;
+export const ICON_SIZE = 18;
 
 const elk = new ELK();
 
@@ -206,7 +237,7 @@ interface RowPlan {
 /** Legt eine Reihe an: Titel, Bögen zwischen Zellen, Zellen, Beschriftungen darunter. */
 function planRow(name: string, boxes: BoxElement[], arcs: ArrowElement[], labels: { el: LabelElement; box: string }[], groupLabels: LabelElement[], o: LayoutOptions, m: Metrics): RowPlan {
   const cellText = boxes.map((b) => textBox(b.label, 130, "box", m, 3));
-  const cw = Math.max(52, ...cellText.map((t) => t.w + 24));
+  const cw = Math.max(52, ...cellText.map((t, i) => t.w + 24 + (boxes[i]!.icon ? ICON_W : 0)));
   const ch = Math.max(46, ...cellText.map((t) => t.h + 2 * BOX_PAD_Y));
   const gap = 10;
   const limit = o.narrow ? 400 : 760;
@@ -328,9 +359,238 @@ function planRow(name: string, boxes: BoxElement[], arcs: ArrowElement[], labels
 }
 
 const isBox = (e: { type: string }): e is BoxElement => e.type === "box";
+type BlockElement = FormulaElement | CodeElement | TableElement | SequenceElement | PlotElement;
+const BLOCK_TYPES = new Set(["formula", "code", "table", "sequence", "plot"]);
+/** Formeln, Code, Tabellen, Sequenzdiagramme und Graphen: feste Blöcke, die nicht elk umbricht. */
+export const isBlock = (e: { type: string }): e is BlockElement => BLOCK_TYPES.has(e.type);
+
+const emptyLayout = (): Layout => ({
+  boxes: new Map(),
+  groups: new Map(),
+  arrows: new Map(),
+  labels: new Map(),
+  blocks: new Map(),
+  tables: new Map(),
+  sequences: new Map(),
+  plots: new Map(),
+  width: 0,
+  height: 0,
+});
+
+/**
+ * Plant ein Sequenzdiagramm. Die Spalten stehen so weit auseinander, dass jede Beschriftung über
+ * ihren Pfeil passt; eine Nachricht an sich selbst bekommt rechts eine Schleife.
+ */
+export function planSequence(el: SequenceElement, narrow: boolean, m: Metrics): SequencePlan {
+  const index = new Map(el.participants.map((p, i) => [p.id, i]));
+  const heads = el.participants.map((p) => {
+    const t = textBox(p.label, narrow ? 92 : 124, "box", m, 2);
+    return { w: Math.max(narrow ? 64 : 76, t.w + 2 * 12 + (p.icon ? ICON_W : 0)), lines: t.lines, h: Math.max(t.h, p.icon ? ICON_SIZE : 0) };
+  });
+  const head = Math.max(...heads.map((h) => h.h)) + 2 * 10;
+  const msgs = el.messages.map((msg) => {
+    const t = textBox(msg.label || " ", narrow ? 128 : 184, "edge", m, 2);
+    return { a: index.get(msg.from) ?? 0, b: index.get(msg.to) ?? 0, t: msg.label ? t : { ...t, w: 0, lines: [] } };
+  });
+  const n = heads.length;
+  // Abstand der Mitten benachbarter Spalten.
+  const gaps = heads.slice(1).map((h, i) => Math.max(narrow ? 84 : 132, heads[i]!.w / 2 + h.w / 2 + 20));
+  const loop = 30;
+  let extraRight = 0;
+  for (const g of msgs) {
+    if (g.a === g.b) {
+      const need = loop + g.t.w + 18;
+      if (g.a < n - 1) gaps[g.a] = Math.max(gaps[g.a]!, need + heads[g.a + 1]!.w / 2);
+      else extraRight = Math.max(extraRight, need - heads[g.a]!.w / 2);
+      continue;
+    }
+    const lo = Math.min(g.a, g.b);
+    const hi = Math.max(g.a, g.b);
+    const have = gaps.slice(lo, hi).reduce((a, b) => a + b, 0);
+    const need = g.t.w + 28;
+    if (have < need) for (let i = lo; i < hi; i++) gaps[i]! += (need - have) / (hi - lo);
+  }
+  const cols: SequencePlan["cols"] = [];
+  let x = heads[0]!.w / 2;
+  heads.forEach((h, i) => {
+    if (i > 0) x += gaps[i - 1]!;
+    cols.push({ x, w: h.w, lines: h.lines });
+  });
+  const rows: SequencePlan["rows"] = [];
+  let y = head + 16;
+  for (const g of msgs) {
+    const lh = Math.max(g.t.h, LINE.edge);
+    y += lh + 6;
+    rows.push({ y, lines: g.t.lines, labelW: g.t.w });
+    y += g.a === g.b ? 30 : 14;
+  }
+  const w = cols.at(-1)!.x + Math.max(heads.at(-1)!.w / 2, extraRight + heads.at(-1)!.w / 2);
+  return { w: Math.ceil(w), h: Math.ceil(Math.max(y + 12, head + 60)), head, cols, rows };
+}
+
+/** Schöne Schrittweite für Achsen: 1, 2 oder 5 mal eine Zehnerpotenz. */
+function niceStep(span: number, count: number): number {
+  const raw = span / Math.max(1, count);
+  const p = 10 ** Math.floor(Math.log10(raw));
+  const f = raw / p;
+  return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p;
+}
+
+/** Zahl für die Achse: deutsches Komma, echtes Minuszeichen, höchstens 3 Nachkommastellen. */
+export function axisNumber(v: number): string {
+  const r = Math.round(v * 1000) / 1000;
+  return (Object.is(r, -0) ? 0 : r).toLocaleString("de-DE", { maximumFractionDigits: 3, useGrouping: false }).replace("-", "−");
+}
+
+/**
+ * Plant einen Funktionsgraphen: Bereich, Achsen, Kurven als Pfad und die Punkte.
+ * Ohne y-Bereich wird er aus den Funktionswerten gewählt, Ausreißer (Polstellen) zählen nicht mit.
+ */
+export function planPlot(el: PlotElement, narrow: boolean, m: Metrics): PlotPlan {
+  const fns = el.curves.map((c) => {
+    try {
+      return compileExpression(c.fn);
+    } catch {
+      return () => NaN;
+    }
+  });
+  const [x0, x1] = el.x;
+  const SAMPLES = 240;
+  const xs = Array.from({ length: SAMPLES + 1 }, (_, i) => x0 + ((x1 - x0) * i) / SAMPLES);
+  const values = fns.map((f) => xs.map((x) => f(x)));
+  const pointY = (p: NonNullable<PlotElement["points"]>[number]) => p.y ?? fns[(p.curve ?? 1) - 1]?.(p.x) ?? NaN;
+
+  let y0: number;
+  let y1: number;
+  if (el.y) [y0, y1] = el.y;
+  else {
+    const all = values
+      .flat()
+      .concat((el.points ?? []).map(pointY))
+      .filter(Number.isFinite)
+      .sort((a, b) => a - b);
+    if (!all.length) [y0, y1] = [-1, 1];
+    else {
+      const q = (f: number) => all[Math.min(all.length - 1, Math.max(0, Math.round(f * (all.length - 1))))]!;
+      y0 = q(0.02);
+      y1 = q(0.98);
+      if (y1 - y0 < 1e-9) {
+        y0 -= 1;
+        y1 += 1;
+      }
+      // Die x-Achse mit ins Bild nehmen, wenn sie nah genug ist.
+      if (y0 > 0 && y0 < (y1 - y0) * 0.6) y0 = 0;
+      if (y1 < 0 && -y1 < (y1 - y0) * 0.6) y1 = 0;
+      const pad = (y1 - y0) * 0.08;
+      y0 -= pad;
+      y1 += pad;
+    }
+  }
+
+  const legendItems = el.curves.map((c) => (c.label ? textBox(c.label, 150, "label", m, 1) : null));
+  const legendH = legendItems.some(Boolean) ? LINE.label + 10 : 0;
+  const w = narrow ? 340 : 440;
+  const h = (narrow ? 220 : 260) + legendH;
+  const yStep = niceStep(y1 - y0, 5);
+  const xStep = niceStep(x1 - x0, narrow ? 5 : 8);
+  const yTickVals: number[] = [];
+  for (let v = Math.ceil(y0 / yStep) * yStep; v <= y1 + 1e-9; v += yStep) yTickVals.push(v);
+  const left = Math.ceil(Math.max(0, ...yTickVals.map((v) => m.text(axisNumber(v), "label")))) + 12;
+  const area: Rect = { x: left, y: legendH + 8, w: w - left - 12, h: h - legendH - 8 - 24 };
+  const px = (x: number) => area.x + ((x - x0) / (x1 - x0)) * area.w;
+  const py = (y: number) => area.y + area.h - ((y - y0) / (y1 - y0)) * area.h;
+
+  const xTicks: PlotPlan["xTicks"] = [];
+  for (let v = Math.ceil(x0 / xStep) * xStep; v <= x1 + 1e-9; v += xStep) xTicks.push({ pos: px(v), text: axisNumber(v) });
+  const yTicks = yTickVals.map((v) => ({ pos: py(v), text: axisNumber(v) }));
+
+  // Kurven: nur das Stück innerhalb der Fläche, an den Rändern sauber abgeschnitten.
+  const inside = (y: number) => y >= y0 && y <= y1;
+  const curves = values.map((ys, ci) => {
+    let d = "";
+    let open = false;
+    const at = (x: number, y: number) => `${px(x).toFixed(1)},${py(y).toFixed(1)}`;
+    for (let i = 0; i < xs.length; i++) {
+      const y = ys[i]!;
+      const prevY = ys[i - 1];
+      if (!Number.isFinite(y)) {
+        open = false;
+        continue;
+      }
+      if (inside(y)) {
+        if (!open) {
+          // Von außen herein: am Rand beginnen.
+          if (prevY !== undefined && Number.isFinite(prevY) && !inside(prevY)) {
+            const edge = prevY > y1 ? y1 : y0;
+            const t = (edge - prevY) / (y - prevY);
+            d += `M${at(xs[i - 1]! + (xs[i]! - xs[i - 1]!) * t, edge)}L${at(xs[i]!, y)}`;
+          } else d += `M${at(xs[i]!, y)}`;
+          open = true;
+        } else d += `L${at(xs[i]!, y)}`;
+      } else if (open && prevY !== undefined) {
+        // Nach außen: bis zum Rand zeichnen.
+        const edge = y > y1 ? y1 : y0;
+        const t = (edge - prevY) / (y - prevY);
+        d += `L${at(xs[i - 1]! + (xs[i]! - xs[i - 1]!) * t, edge)}`;
+        open = false;
+      }
+    }
+    return { d, legend: legendItems[ci] ?? null };
+  });
+  // Legende oben links, nebeneinander.
+  let lx = area.x;
+  for (const c of curves) {
+    if (!c.legend) continue;
+    c.legend = { ...c.legend, x: lx + 22, y: 4 };
+    lx += c.legend.w + 22 + 18;
+  }
+
+  const points: PlotPlan["points"] = [];
+  const taken: Rect[] = [];
+  for (const p of el.points ?? []) {
+    const y = pointY(p);
+    if (!Number.isFinite(y) || p.x < x0 || p.x > x1 || y < y0 || y > y1) continue;
+    const cx = px(p.x);
+    const cy = py(y);
+    let label: TextRect | null = null;
+    if (p.label) {
+      const t = textBox(p.label, 120, "label", m, 2);
+      // Auf die Seite, auf der die Kurve nicht verläuft: steigt sie, nach links oben, sonst nach rechts oben.
+      const f = p.y === undefined ? fns[(p.curve ?? 1) - 1] : undefined;
+      const dx = (x1 - x0) / 200;
+      const rising = f ? f(p.x + dx) - f(p.x - dx) > 0 : false;
+      // Vier Plätze um den Punkt, der freie Platz zuerst; belegte (von anderen Beschriftungen) werden übersprungen.
+      const left = cx - 8 - t.w;
+      const right = cx + 8;
+      const up = cy - t.h - 6;
+      const down = cy + 8;
+      const spots = rising
+        ? [[left, up], [right, down], [right, up], [left, down]]
+        : [[right, up], [left, down], [left, up], [right, down]];
+      const clampX = (x: number) => Math.min(Math.max(x, area.x + 2), area.x + area.w - t.w - 2);
+      const clampY = (y: number) => Math.min(Math.max(y, area.y + 2), area.y + area.h - t.h - 2);
+      const free = (r: Rect) => taken.every((o) => r.x + r.w + 4 <= o.x || o.x + o.w + 4 <= r.x || r.y + r.h + 2 <= o.y || o.y + o.h + 2 <= r.y);
+      const candidates = spots.map(([x, y]) => ({ ...t, x: clampX(x!), y: clampY(y!) }));
+      label = candidates.find(free) ?? candidates[0]!;
+      taken.push(label);
+    }
+    points.push({ x: cx, y: cy, curve: (p.curve ?? 1) - 1, label });
+  }
+  return {
+    w,
+    h,
+    area,
+    xTicks,
+    yTicks,
+    zeroX: x0 <= 0 && x1 >= 0 ? px(0) : null,
+    zeroY: y0 <= 0 && y1 >= 0 ? py(0) : null,
+    curves,
+    points,
+  };
+}
 
 export async function layoutVisual(visual: Visual, o: LayoutOptions, m: Metrics): Promise<Layout> {
-  const out: Layout = { boxes: new Map(), groups: new Map(), arrows: new Map(), labels: new Map(), blocks: new Map(), tables: new Map(), width: 0, height: 0 };
+  const out: Layout = emptyLayout();
   // Im schmalen Fenster lieber höher als breiter.
   const labelWidth = o.narrow ? 104 : 160;
   const edgeWidth = o.narrow ? 112 : 150;
@@ -338,7 +598,7 @@ export async function layoutVisual(visual: Visual, o: LayoutOptions, m: Metrics)
   const boxes = visual.elements.filter(isBox);
   const arrows = visual.elements.filter((e): e is ArrowElement => e.type === "arrow" && e.from !== e.to);
   const labels = visual.elements.filter((e): e is LabelElement => e.type === "label");
-  const blocks = visual.elements.filter((e): e is FormulaElement | CodeElement | TableElement => e.type === "formula" || e.type === "code" || e.type === "table");
+  const blocks = visual.elements.filter((e): e is BlockElement => isBlock(e));
   const groupNames = [...new Set(boxes.flatMap((b) => (b.group ? [b.group] : [])))];
 
   /** Eine Beschriftung an einer Beschriftung hängt letztlich an deren Bezugselement. */
@@ -365,6 +625,14 @@ export async function layoutVisual(visual: Visual, o: LayoutOptions, m: Metrics)
     } else if (b.type === "table") {
       const plan = planTable(b, o.narrow, m);
       out.tables.set(b.id, plan);
+      blockSize.set(b.id, { x: 0, y: 0, w: plan.w, h: plan.h, lines: [] });
+    } else if (b.type === "sequence") {
+      const plan = planSequence(b, o.narrow, m);
+      out.sequences.set(b.id, plan);
+      blockSize.set(b.id, { x: 0, y: 0, w: plan.w, h: plan.h, lines: [] });
+    } else if (b.type === "plot") {
+      const plan = planPlot(b, o.narrow, m);
+      out.plots.set(b.id, plan);
       blockSize.set(b.id, { x: 0, y: 0, w: plan.w, h: plan.h, lines: [] });
     } else {
       const lines = codeLines(b, codeChars(o.narrow)).map((l) => l.text);
@@ -425,7 +693,7 @@ export async function layoutVisual(visual: Visual, o: LayoutOptions, m: Metrics)
       }
       const t = textBox(e.label, 170, "box", m);
       boxText.set(e.id, t);
-      const node: ElkNode = { id: `n:${e.id}`, width: Math.max(64, t.w + 2 * BOX_PAD_X), height: t.h + 2 * BOX_PAD_Y, ...outside(e.id) };
+      const node: ElkNode = { id: `n:${e.id}`, width: Math.max(64, t.w + 2 * BOX_PAD_X + (e.icon ? ICON_W : 0)), height: Math.max(t.h, e.icon ? ICON_SIZE : 0) + 2 * BOX_PAD_Y, ...outside(e.id) };
       nodes.set(node.id, node);
       owner.set(e.id, node.id);
       if (e.group) {
@@ -436,7 +704,7 @@ export async function layoutVisual(visual: Visual, o: LayoutOptions, m: Metrics)
           const th = title.length * LINE.group;
           // Der Rahmen muss mindestens so breit sein wie sein Titel.
           const inner = Math.max(
-            ...boxes.filter((x) => x.group === e.group).map((x) => Math.max(64, textBox(x.label, 170, "box", m).w + 2 * BOX_PAD_X)),
+            ...boxes.filter((x) => x.group === e.group).map((x) => Math.max(64, textBox(x.label, 170, "box", m).w + 2 * BOX_PAD_X + (x.icon ? ICON_W : 0))),
           );
           const side = Math.max(GROUP_PAD + 2, Math.ceil((widest(title, "group", m) + 2 * GROUP_PAD - inner) / 2));
           g = {
@@ -451,7 +719,7 @@ export async function layoutVisual(visual: Visual, o: LayoutOptions, m: Metrics)
         }
         g.children!.push(node);
       } else top.push(node);
-    } else if ((e.type === "code" || e.type === "formula" || e.type === "table") && linked.has(e.id)) {
+    } else if (isBlock(e) && linked.has(e.id)) {
       rank.set(e.id, n++);
       const size = blockSize.get(e.id)!;
       const node: ElkNode = { id: `n:${e.id}`, width: size.w, height: size.h, ...outside(e.id) };
@@ -552,7 +820,7 @@ export async function layoutVisual(visual: Visual, o: LayoutOptions, m: Metrics)
       console.warn("[Lernbegleiter] Layout fehlgeschlagen, einfache Anordnung:", error);
       result = simpleGrid(graph, o);
     }
-    const part: Layout = { boxes: new Map(), groups: new Map(), arrows: new Map(), labels: new Map(), blocks: new Map(), tables: new Map(), width: 0, height: 0 };
+    const part: Layout = emptyLayout();
     const visit = (node: ElkNode, ox: number, oy: number) => {
       for (const n of node.children ?? []) {
         const rect = { x: ox + (n.x ?? 0), y: oy + (n.y ?? 0), w: n.width ?? 0, h: n.height ?? 0 };

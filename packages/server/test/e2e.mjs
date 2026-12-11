@@ -41,7 +41,7 @@ try {
   assert.equal(show.inputSchema.properties.steps.minItems, 4);
   assert.equal(show.inputSchema.properties.steps.maxItems, 20);
   const elements = show.inputSchema.properties.steps.items.properties.show.items;
-  assert.deepEqual((elements.oneOf ?? elements.anyOf).map((e) => e.properties.type.const), ["box", "arrow", "label", "formula", "code"]);
+  assert.deepEqual((elements.oneOf ?? elements.anyOf).map((e) => e.properties.type.const), ["box", "arrow", "label", "formula", "code", "table", "sequence", "plot"]);
   for (const t of ["report_player_state", "poll_player_commands"]) assert.deepEqual(tools[t]._meta.ui.visibility, ["app"]);
   console.log("Schema show_explanation:", JSON.stringify(show.inputSchema).length, "Zeichen");
   const none = await client.callTool({ name: "get_player_state", arguments: {} });

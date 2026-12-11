@@ -56,6 +56,10 @@ function describe(entry: PlayerEntry): string {
     s.note ? `Notiz im Bild: ${s.note}` : "",
     `Im Bild:${s.visible.length ? `\n${s.visible.map((v) => `- ${v.type} "${v.id}": ${v.text}`).join("\n")}` : " nichts"}`,
     s.highlighted.length ? `Hervorgehoben: ${s.highlighted.join(", ")}` : "",
+    s.quiz
+      ? `Quiz in ${s.quiz.stepId}: "${s.quiz.question}" (richtig: "${s.quiz.options[s.quiz.answer - 1]}")` +
+        (s.quiz.chosen ? `, gewählt: "${s.quiz.options[s.quiz.chosen - 1]}"` : ", noch nicht beantwortet")
+      : "",
     entry.openQuestion ? `Offene Frage des Nutzers aus dem Player: "${entry.openQuestion}"` : "",
     next ? `Danach käme ${next.id}: ${next.say}` : "Das ist der letzte Schritt.",
     `Schritte in Reihenfolge: ${order}`,
@@ -97,6 +101,10 @@ export function createLernbegleiterServer(store: PlayerStore, session: string, o
         "- say und Bild gehören zusammen: Zeige oder hebe in jedem Schritt genau das hervor, wovon say spricht.\n" +
         "- Höchstens etwa 6-8 Boxen gleichzeitig, Beschriftungen kurz.\n" +
         "- Eine Tabelle (table) nur für echte Vergleiche nach denselben Merkmalen, Wertetabellen oder Werte pro Durchlauf, nicht für Abläufe. Zeile für Zeile aufbauen und hervorheben, wovon say spricht.\n" +
+        "- Symbole (icon) machen Boxen erkennbar; Farbtöne (tone) nur, wenn gut/schlecht/Vorsicht die Aussage ist.\n" +
+        "- Ein Sequenzdiagramm (sequence) für Protokolle und Nachrichtenfolgen (HTTP, Handshake, Login); es wächst mit gleicher id um je eine Nachricht.\n" +
+        "- Ein Funktionsgraph (plot) für Funktionen und Zusammenhänge; den Term im say-Text in Worten sagen.\n" +
+        "- Optional ein Quiz (quiz) im letzten Schritt. Beginnt eine Nachricht des Nutzers mit \"Quiz:\", hat er falsch geantwortet: erkläre den Denkfehler mit insert_steps hinter dem Quiz-Schritt.\n" +
         "- Gleiche Sache, gleiche id über alle Schritte. Verweise nur auf Elemente, die im Bild sind.\n" +
         "- Die Richtung wechselt: alten Pfeil mit hide ausblenden, neuen mit eigener id zeigen.\n" +
         "- Für ein neues Thema ein neuer Aufruf; für Rückfragen zum laufenden Thema stattdessen insert_steps.\n" +
@@ -301,5 +309,16 @@ function sanitizeState(raw: Record<string, unknown>): PlayerState {
     volume: typeof raw.volume === "number" && Number.isFinite(raw.volume) ? Math.min(1, Math.max(0, raw.volume)) : 1,
     rate: raw.rate === 0.75 || raw.rate === 1.5 ? raw.rate : 1,
     waitingForAnswer: raw.waitingForAnswer === true,
+    quiz: sanitizeQuiz(raw.quiz),
   };
+}
+
+function sanitizeQuiz(raw: unknown): PlayerState["quiz"] {
+  if (!raw || typeof raw !== "object") return null;
+  const q = raw as Record<string, unknown>;
+  const options = Array.isArray(q.options) ? q.options.slice(0, 4).map((o) => (typeof o === "string" ? o.slice(0, 80) : "")) : [];
+  const pick = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= options.length ? v : null);
+  const answer = pick(q.answer);
+  if (typeof q.stepId !== "string" || typeof q.question !== "string" || options.length < 2 || answer === null) return null;
+  return { stepId: q.stepId.slice(0, 60), question: q.question.slice(0, 200), options, answer, chosen: pick(q.chosen) };
 }

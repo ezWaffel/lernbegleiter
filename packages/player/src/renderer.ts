@@ -1,7 +1,8 @@
 /** Zeichnet ein Layout als SVG und bewegt Vorhandenes mit GSAP an seinen neuen Platz. */
 import { gsap } from "gsap";
 import katex from "katex";
-import { CELL_PAD_X, CELL_PAD_Y, codeChars, codeLines, CODE_PAD, LINE, type ArrowGeometry, type Layout, type Metrics, type Point, type Rect, type TextRect, type TextStyle } from "./layout.js";
+import { ICON_SHAPES } from "./icons.js";
+import { CELL_PAD_X, CELL_PAD_Y, codeChars, codeLines, CODE_PAD, ICON_SIZE, ICON_W, isBlock, LINE, type ArrowGeometry, type Layout, type Metrics, type PlotPlan, type Point, type Rect, type SequencePlan, type TextRect, type TextStyle } from "./layout.js";
 import type { SceneElement, Visual } from "./types.js";
 
 const NS = "http://www.w3.org/2000/svg";
@@ -135,6 +136,19 @@ function headPath(points: Point[]): string {
   return `M${end.x},${end.y}L${wing(1)}L${wing(-1)}Z`;
 }
 
+/** Ein Symbol aus der festen Liste, als Gruppe in 24er-Koordinaten. Feste Formen, keine fremden Daten. */
+function iconNode(name: string, parent?: Element): SVGGElement {
+  const g = svg("g", { class: "icon" }, parent);
+  const shape = Object.hasOwn(ICON_SHAPES, name) ? (ICON_SHAPES as Record<string, string>)[name] : undefined;
+  if (shape) g.innerHTML = shape;
+  g.dataset.name = name;
+  return g;
+}
+
+function placeIcon(g: SVGGElement, x: number, y: number, size = ICON_SIZE): void {
+  g.setAttribute("transform", `translate(${x} ${y}) scale(${size / 24})`);
+}
+
 function setLines(text: SVGTextElement, lines: string[], x: number, y: number, style: TextStyle): void {
   const key = lines.join("\n");
   if (text.dataset.lines !== key) {
@@ -240,10 +254,10 @@ export class Renderer {
 
     for (const [name, g] of layout.groups) put(`g:${name}`, () => this.#group(() => this.#current!.groups.get(name)), null);
     for (const e of visual.elements) {
-      if (e.type === "box" && layout.boxes.has(e.id)) put(`b:${e.id}`, () => this.#box(() => this.#current!.boxes.get(e.id)), e.id);
+      if (e.type === "box" && layout.boxes.has(e.id)) put(`b:${e.id}`, () => this.#box(e.id, () => this.#current!.boxes.get(e.id)), e.id);
       else if (e.type === "arrow" && layout.arrows.has(e.id)) put(`a:${e.id}`, () => this.#arrow(() => this.#current!.arrows.get(e.id)), e.id);
       else if (e.type === "label" && layout.labels.has(e.id)) put(`l:${e.id}`, () => this.#label(() => this.#current!.labels.get(e.id)), e.id);
-      else if ((e.type === "code" || e.type === "formula" || e.type === "table") && layout.blocks.has(e.id)) {
+      else if (isBlock(e) && layout.blocks.has(e.id)) {
         const key = `${e.type}:${e.id}`;
         put(key, () => this.#block(e.id, stage.narrow), e.id);
       }
@@ -315,14 +329,30 @@ export class Renderer {
     return item;
   }
 
-  #box(read: () => TextRect | undefined): Item {
+  #box(id: string, read: () => TextRect | undefined): Item {
     const root = svg("g", { class: "box" }, this.#layers.nodes);
     const rect = svg("rect", { rx: 9 }, root);
     const text = svg("text", { class: "t-box", "text-anchor": "middle" }, root);
+    let icon: SVGGElement | null = null;
     return this.#moving(root, "box", read, (p) => {
+      const el = this.#elements.get(id);
+      const box = el?.type === "box" ? el : null;
+      for (const t of ["good", "bad", "warn", "info"]) root.classList.toggle(`tone-${t}`, box?.tone === t);
+      if ((icon?.dataset.name ?? "") !== (box?.icon ?? "")) {
+        icon?.remove();
+        icon = box?.icon ? iconNode(box.icon, root) : null;
+      }
       for (const [k, v] of [["x", p.x], ["y", p.y], ["width", p.w], ["height", p.h]] as const) rect.setAttribute(k, String(v));
       const lines = read()?.lines ?? [];
-      setLines(text, lines, p.x + p.w / 2, p.y + (p.h - lines.length * LINE.box) / 2, "box");
+      let cx = p.x + p.w / 2;
+      if (icon) {
+        // Symbol und Text gemeinsam mittig.
+        const textW = Math.max(0, ...lines.map((l) => this.metrics.text(l, "box")));
+        const left = p.x + (p.w - ICON_W - textW) / 2;
+        placeIcon(icon, left, p.y + (p.h - ICON_SIZE) / 2);
+        cx = left + ICON_W + textW / 2;
+      }
+      setLines(text, lines, cx, p.y + (p.h - lines.length * LINE.box) / 2, "box");
     });
   }
 
@@ -350,6 +380,8 @@ export class Renderer {
       });
     }
     if (el.type === "table") return this.#table(id, read);
+    if (el.type === "sequence") return this.#sequence(id, read);
+    if (el.type === "plot") return this.#plot(id, read);
     const root = svg("g", { class: "code-block" }, this.#layers.nodes);
     const rect = svg("rect", { rx: 9 }, root);
     const marks = svg("g", {}, root);
@@ -465,6 +497,219 @@ export class Renderer {
         texts.delete(key);
       }
       marks.replaceChildren(...markRects);
+      built = true;
+    });
+  }
+
+  /**
+   * Sequenzdiagramm: Köpfe, gestrichelte Lebenslinien, Nachrichten. Neue Nachrichten wachsen vom
+   * Absender zum Empfänger, vorhandene bleiben ruhig stehen.
+   */
+  #sequence(id: string, read: () => Rect | undefined): Item {
+    const root = svg("g", { class: "seq-block" }, this.#layers.nodes);
+    const inner = svg("g", {}, root);
+    const lifelines = svg("g", { class: "lifelines" }, inner);
+    const heads = svg("g", { class: "heads" }, inner);
+    const msgs = svg("g", { class: "msgs" }, inner);
+    let headKey = "";
+    let lastPlan: SequencePlan | null = null;
+    let built = false;
+    const items: { g: SVGGElement; key: string }[] = [];
+    return this.#moving(root, "sequence", read, (p) => {
+      const plan = this.#current!.sequences.get(id);
+      const now = this.#elements.get(id);
+      if (!plan || now?.type !== "sequence") return;
+      inner.setAttribute("transform", `translate(${p.x} ${p.y})`);
+      const bottom = Math.max(plan.head + 20, p.h - 6);
+      // Lebenslinien wachsen mit der (animierten) Höhe.
+      [...lifelines.children].forEach((l) => l.setAttribute("y2", String(bottom)));
+      if (plan === lastPlan) return;
+      lastPlan = plan;
+
+      const key = JSON.stringify([now.participants, plan.cols]);
+      if (key !== headKey) {
+        headKey = key;
+        heads.replaceChildren();
+        lifelines.replaceChildren();
+        plan.cols.forEach((c, i) => {
+          const who = now.participants[i]!;
+          svg("line", { x1: c.x, x2: c.x, y1: plan.head, y2: bottom }, lifelines);
+          const g = svg("g", { class: "actor" }, heads);
+          svg("rect", { x: c.x - c.w / 2, y: 0, width: c.w, height: plan.head, rx: 8 }, g);
+          const text = svg("text", { class: "t-box", "text-anchor": "middle" }, g);
+          let cx = c.x;
+          if (who.icon) {
+            const textW = Math.max(0, ...c.lines.map((l) => this.metrics.text(l, "box")));
+            const left = c.x - (ICON_W + textW) / 2;
+            placeIcon(iconNode(who.icon, g), left, (plan.head - ICON_SIZE) / 2);
+            cx = left + ICON_W + textW / 2;
+          }
+          setLines(text, c.lines, cx, (plan.head - c.lines.length * LINE.box) / 2, "box");
+        });
+      }
+
+      const hot = new Set(now.highlightMessages ?? []);
+      now.messages.forEach((m, i) => {
+        const row = plan.rows[i];
+        if (!row) return;
+        const a = plan.cols[now.participants.findIndex((x) => x.id === m.from)]?.x ?? 0;
+        const b = plan.cols[now.participants.findIndex((x) => x.id === m.to)]?.x ?? 0;
+        const mkey = `${m.from}>${m.to}:${m.label}:${m.reply ? 1 : 0}`;
+        let item = items[i];
+        const fresh = !item || item.key !== mkey;
+        if (fresh) {
+          item?.g.remove();
+          item = { g: svg("g", { class: "msg" }, msgs), key: mkey };
+          items[i] = item;
+        }
+        const g = items[i]!.g;
+        g.classList.toggle("reply", Boolean(m.reply));
+        g.classList.toggle("hot", hot.has(i + 1));
+        const self = a === b;
+        const pts: Point[] = self
+          ? [
+              { x: a, y: row.y },
+              { x: a + 30, y: row.y },
+              { x: a + 30, y: row.y + 18 },
+              { x: a + 3, y: row.y + 18 },
+            ]
+          : [
+              { x: a + Math.sign(b - a) * 2, y: row.y },
+              { x: b - Math.sign(b - a) * 2, y: row.y },
+            ];
+        if (fresh) {
+          svg("path", { class: "line", fill: "none" }, g);
+          svg("path", { class: "head" }, g);
+          svg("text", { class: "t-edge" }, g);
+        }
+        const [line, head, text] = [...g.children] as [SVGPathElement, SVGPathElement, SVGTextElement];
+        line.setAttribute("d", rawPath(pts));
+        head.setAttribute("d", headPath(pts));
+        if (self) {
+          text.setAttribute("text-anchor", "start");
+          setLines(text, row.lines, a + 38, row.y + 9 - (row.lines.length * LINE.edge) / 2, "edge");
+        } else {
+          text.setAttribute("text-anchor", "middle");
+          setLines(text, row.lines, (a + b) / 2, row.y - row.lines.length * LINE.edge - 3, "edge");
+        }
+        if (fresh && built && !Renderer.reducedMotion) {
+          const length = line.getTotalLength?.() ?? 0;
+          const state = { t: 0 };
+          const draw = () => {
+            line.style.strokeDasharray = `${length}`;
+            line.style.strokeDashoffset = `${length * (1 - state.t)}`;
+            head.style.opacity = state.t > 0.9 ? String((state.t - 0.9) * 10) : "0";
+            text.style.opacity = String(state.t);
+          };
+          draw();
+          gsap.to(state, {
+            t: 1,
+            duration: 0.5,
+            delay: 0.25,
+            ease: "power1.inOut",
+            onUpdate: draw,
+            onComplete: () => {
+              line.style.strokeDasharray = "";
+              line.style.strokeDashoffset = "";
+              head.style.opacity = "";
+              text.style.opacity = "";
+            },
+          });
+        }
+      });
+      for (let i = now.messages.length; i < items.length; i++) items[i]!.g.remove();
+      items.length = Math.min(items.length, now.messages.length);
+      built = true;
+    });
+  }
+
+  /** Funktionsgraph: Achsen, Gitter, Kurven (zeichnen sich), Punkte, Legende. */
+  #plot(id: string, read: () => Rect | undefined): Item {
+    const root = svg("g", { class: "plot-block" }, this.#layers.nodes);
+    const inner = svg("g", {}, root);
+    const frame = svg("rect", { class: "frame", rx: 8 }, inner);
+    const axes = svg("g", { class: "axes" }, inner);
+    const curves = svg("g", { class: "curves" }, inner);
+    const dots = svg("g", { class: "dots" }, inner);
+    const legend = svg("g", { class: "legend" }, inner);
+    let lastPlan: PlotPlan | null = null;
+    let built = false;
+    const drawn: { fn: string; path: SVGPathElement }[] = [];
+    return this.#moving(root, "plot", read, (p) => {
+      const plan = this.#current!.plots.get(id);
+      const now = this.#elements.get(id);
+      if (!plan || now?.type !== "plot") return;
+      inner.setAttribute("transform", `translate(${p.x} ${p.y})`);
+      if (plan === lastPlan) return;
+      lastPlan = plan;
+      for (const [k, v] of [["x", 0], ["y", 0], ["width", plan.w], ["height", plan.h]] as const) frame.setAttribute(k, String(v));
+
+      const a = plan.area;
+      axes.replaceChildren();
+      for (const t of plan.xTicks) {
+        svg("line", { class: "grid", x1: t.pos, x2: t.pos, y1: a.y, y2: a.y + a.h }, axes);
+        Object.assign(svg("text", { class: "t-tick", x: t.pos, y: a.y + a.h + 16, "text-anchor": "middle" }, axes), { textContent: t.text });
+      }
+      for (const t of plan.yTicks) {
+        svg("line", { class: "grid", x1: a.x, x2: a.x + a.w, y1: t.pos, y2: t.pos }, axes);
+        Object.assign(svg("text", { class: "t-tick", x: a.x - 6, y: t.pos + 4, "text-anchor": "end" }, axes), { textContent: t.text });
+      }
+      svg("rect", { class: "area", x: a.x, y: a.y, width: a.w, height: a.h, fill: "none" }, axes);
+      if (plan.zeroY !== null) svg("line", { class: "axis", x1: a.x, x2: a.x + a.w, y1: plan.zeroY, y2: plan.zeroY }, axes);
+      if (plan.zeroX !== null) svg("line", { class: "axis", x1: plan.zeroX, x2: plan.zeroX, y1: a.y, y2: a.y + a.h }, axes);
+
+      plan.curves.forEach((c, i) => {
+        const fn = now.curves[i]?.fn ?? "";
+        let entry = drawn[i];
+        const fresh = !entry || entry.fn !== fn;
+        if (fresh) {
+          entry?.path.remove();
+          entry = { fn, path: svg("path", { class: `curve c${i + 1}`, fill: "none" }, curves) };
+          drawn[i] = entry;
+        }
+        const path = drawn[i]!.path;
+        path.setAttribute("d", c.d);
+        if (fresh && !Renderer.reducedMotion) {
+          const length = path.getTotalLength?.() ?? 0;
+          const state = { t: 0 };
+          const draw = () => {
+            path.style.strokeDasharray = `${length}`;
+            path.style.strokeDashoffset = `${length * (1 - state.t)}`;
+          };
+          draw();
+          gsap.to(state, {
+            t: 1,
+            duration: 1.1,
+            delay: built ? 0.2 : 0.35,
+            ease: "power1.inOut",
+            onUpdate: draw,
+            onComplete: () => {
+              path.style.strokeDasharray = "";
+              path.style.strokeDashoffset = "";
+            },
+          });
+        }
+      });
+      for (let i = plan.curves.length; i < drawn.length; i++) drawn[i]!.path.remove();
+      drawn.length = Math.min(drawn.length, plan.curves.length);
+
+      legend.replaceChildren();
+      plan.curves.forEach((c, i) => {
+        if (!c.legend) return;
+        svg("line", { class: `swatch c${i + 1}`, x1: c.legend.x - 20, x2: c.legend.x - 6, y1: c.legend.y + LINE.label / 2, y2: c.legend.y + LINE.label / 2 }, legend);
+        setLines(svg("text", { class: "t-label" }, legend), c.legend.lines, c.legend.x, c.legend.y, "label");
+      });
+
+      const before = dots.childElementCount;
+      dots.replaceChildren();
+      plan.points.forEach((pt) => {
+        const g = svg("g", { class: `dot c${pt.curve + 1}` }, dots);
+        svg("circle", { cx: pt.x, cy: pt.y, r: 5 }, g);
+        if (pt.label) setLines(svg("text", { class: "t-label" }, g), pt.label.lines, pt.label.x, pt.label.y, "label");
+      });
+      if (!Renderer.reducedMotion && plan.points.length > before) {
+        gsap.fromTo([...dots.children].slice(before), { opacity: 0 }, { opacity: 1, duration: FADE_IN, delay: built ? 0.6 : 1.2, ease: "power1.out" });
+      }
       built = true;
     });
   }
