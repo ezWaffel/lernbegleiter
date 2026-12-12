@@ -86,7 +86,13 @@ const bubble = EXAMPLES.find((e) => e.key === "bubblesort");
 let queue = Promise.resolve();
 createInterface({ input: process.stdin }).on("line", (line) => {
   queue = queue.then(async () => {
-    const text = JSON.parse(line).message.content[0].text;
+    const content = JSON.parse(line).message.content;
+    const text = content.filter((b) => b.type === "text").map((b) => b.text).join("\n");
+    if (text.includes("DATEIEN?")) {
+      const kinds = content.map((b) => (b.type === "text" ? (b.text.startsWith("[Datei") ? `label:${b.text}` : "text") : `${b.type}:${b.source.media_type}:${b.source.data.length}`));
+      await say(`Blöcke: ${kinds.join(" | ")}`);
+      return;
+    }
     if (text.includes("SITZUNG?")) {
       await say(`Sitzung ${session}, fortgesetzt: ${resume ?? "nein"}, Erinnerung: ${text.includes("[Bisheriges Gespräch") ? "ja" : "nein"}`);
       return;

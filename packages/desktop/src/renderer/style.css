@@ -35,6 +35,7 @@ button, textarea { font: inherit; color: inherit; }
 .user { align-self: flex-end; background: var(--user); padding: 8px 12px; border-radius: 12px 12px 4px 12px; max-width: 88% !important; }
 .assistant { align-self: flex-start; padding: 2px 2px; }
 .note, .tool, .scene { color: var(--muted); font-size: 13px; }
+.note.warn { color: var(--danger); }
 .tool.working::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 8px; border: 2px solid var(--muted); border-right-color: transparent; border-radius: 50%; animation: spin 0.9s linear infinite; vertical-align: -1px; }
 .tool.failed { color: var(--danger); }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -60,11 +61,30 @@ button, textarea { font: inherit; color: inherit; }
 .history .delete:hover { background: var(--danger-bg); color: var(--danger); }
 .history .delete.confirm { background: var(--danger-bg); color: var(--danger); font-weight: 600; }
 
-.compose { display: flex; gap: 8px; align-items: flex-end; padding: 12px 16px 16px; border-top: 1px solid var(--line); }
+.compose { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 12px 16px 16px; border-top: 1px solid var(--line); }
+.compose-row { display: flex; gap: 8px; align-items: flex-end; }
 .compose textarea { flex: 1; resize: none; min-height: 44px; max-height: 160px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); line-height: 1.4; }
-.compose button { flex: none; width: 44px; height: 44px; border: 0; border-radius: 10px; background: var(--accent); color: var(--on-accent); cursor: pointer; display: grid; place-items: center; }
-.compose button svg { width: 20px; height: 20px; fill: currentColor; }
-.compose button[aria-busy="true"] { opacity: 0.75; }
+.compose .send { flex: none; width: 44px; height: 44px; border: 0; border-radius: 10px; background: var(--accent); color: var(--on-accent); cursor: pointer; display: grid; place-items: center; }
+.compose .send svg { width: 20px; height: 20px; fill: currentColor; }
+.compose .send[aria-busy="true"] { opacity: 0.75; }
+.compose .attach { flex: none; width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 10px; background: none; color: var(--muted); cursor: pointer; display: grid; place-items: center; }
+.compose .attach:hover { color: var(--text); border-color: var(--muted); }
+.compose .attach svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.compose .drop-hint { display: none; }
+.compose.dragging { outline: 2px dashed var(--accent); outline-offset: -6px; border-radius: 12px; }
+.compose.dragging .drop-hint { display: grid; place-items: center; position: absolute; inset: 6px; margin: 0; border-radius: 10px; background: color-mix(in srgb, var(--panel) 88%, transparent); color: var(--accent); font-weight: 600; pointer-events: none; }
+
+.pending, .files { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.file { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 30px; padding: 3px 6px 3px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 13px; white-space: nowrap; }
+.file svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; color: var(--muted); }
+.file .name { overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 220px; }
+.file .size { color: var(--muted); font-size: 12px; }
+.file.loading { opacity: 0.6; }
+.file .remove { flex: none; width: 24px; height: 24px; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; display: grid; place-items: center; }
+.file .remove:hover { background: var(--danger-bg); color: var(--danger); }
+.user .files { margin-bottom: 6px; justify-content: flex-end; }
+.user .files .file { background: var(--panel); white-space: nowrap; }
+.user.only-files .files { margin-bottom: 0; }
 
 .stage { min-width: 0; min-height: 0; overflow-y: auto; padding: 24px; }
 #player { max-width: 980px; margin: 0 auto; border: 1px solid var(--line); border-radius: 13px; background: var(--panel); }

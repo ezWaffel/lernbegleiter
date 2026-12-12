@@ -46,19 +46,26 @@ const TYPES: Record<string, string> = {
 };
 
 const MAX_BODY = 4 * 1024 * 1024;
+/** Nachrichten mit Dateien: 22 MB Dateien werden als base64 gut 29 MB groß. */
+const MAX_SEND_BODY = 32 * 1024 * 1024;
 
-function readJson(req: IncomingMessage): Promise<unknown> {
+class TooLarge extends Error {}
+
+function readJson(req: IncomingMessage, max = MAX_BODY): Promise<unknown> {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => {
       size += c.length;
-      if (size > MAX_BODY) {
-        reject(new Error("zu groß"));
-        req.destroy();
+      // Zu groß: nichts mehr aufheben, aber zu Ende lesen, damit die Antwort (413) noch ankommt.
+      // Wer viel mehr schickt, wird abgehängt.
+      if (size > max) {
+        chunks.length = 0;
+        if (size > max * 2) req.destroy();
       } else chunks.push(c);
     });
     req.on("end", () => {
+      if (size > max) return reject(new TooLarge("zu groß"));
       try {
         const text = Buffer.concat(chunks).toString("utf8");
         resolve(text ? JSON.parse(text) : []);
@@ -67,6 +74,7 @@ function readJson(req: IncomingMessage): Promise<unknown> {
       }
     });
     req.on("error", reject);
+    req.on("close", () => size > max && reject(new TooLarge("zu groß")));
   });
 }
 
@@ -102,7 +110,7 @@ export async function startWeb(o: WebOptions): Promise<WebServer> {
 
   // Jeder Aufruf der Brücke, genau wie in der Desktop-App (preload.ts).
   const calls: Record<string, (...args: unknown[]) => unknown> = {
-    send: (text, shown) => core.send(text, shown),
+    send: (text, shown, files) => core.send(text, shown, files),
     reset: () => core.reset(),
     currentChat: () => core.currentChat(),
     listChats: () => core.listChats(),
@@ -179,7 +187,13 @@ export async function startWeb(o: WebOptions): Promise<WebServer> {
         if (req.headers[API_HEADER] !== "1") return json(res, 403, { error: "Header fehlt" });
         const fn = calls[url.pathname.slice(5)];
         if (!fn) return json(res, 404, { error: "Unbekannt" });
-        const args = await readJson(req);
+        let args: unknown;
+        try {
+          args = await readJson(req, fn === calls.send ? MAX_SEND_BODY : MAX_BODY);
+        } catch (error) {
+          if (error instanceof TooLarge) return json(res, 413, { error: "Die Nachricht ist zu groß. Schick weniger oder kleinere Dateien." });
+          throw error;
+        }
         return json(res, 200, { result: await fn(...(Array.isArray(args) ? args : [])) });
       }
 

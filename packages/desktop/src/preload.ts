@@ -3,7 +3,7 @@ import { contextBridge, ipcRenderer } from "electron";
 import type { ChatEvent, ConnectionEvent, DesktopApi, PlayerCommand, ShowScene } from "./shared.js";
 
 const api: DesktopApi = {
-  send: (text, shown) => ipcRenderer.invoke("chat:send", text, shown),
+  send: (text, shown, files) => ipcRenderer.invoke("chat:send", text, shown, files),
   reset: () => ipcRenderer.invoke("chat:reset"),
   currentChat: () => ipcRenderer.invoke("chats:current"),
   listChats: () => ipcRenderer.invoke("chats:list"),

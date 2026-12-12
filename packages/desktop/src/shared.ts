@@ -82,7 +82,7 @@ export interface ShowScene {
 
 /** Ein Eintrag im gespeicherten Gespräch: nur, was man im Chat sieht. */
 export type ChatItem =
-  | { kind: "user"; text: string }
+  | { kind: "user"; text: string; files?: AttachmentInfo[] }
   | { kind: "assistant"; id: string; text: string }
   | { kind: "scene"; playerId?: string; topic: string; steps: Step[] };
 
@@ -100,9 +100,39 @@ export interface SavedChat extends ChatSummary {
   items: ChatItem[];
 }
 
+/** Eine Datei, die mit einer Nachricht an Claude geht: Inhalt als base64. */
+export interface Attachment {
+  name: string;
+  /** MIME-Typ laut Browser; geprüft wird trotzdem am Inhalt. */
+  type?: string;
+  data: string;
+}
+
+/** Was von einer Datei im Verlauf bleibt: nur Name und Art, nicht der Inhalt. */
+export interface AttachmentInfo {
+  name: string;
+  kind: "pdf" | "image" | "text";
+  /** Bytes. */
+  size: number;
+  /** Text war zu lang und wurde gekürzt. */
+  truncated?: boolean;
+}
+
+export interface SendResult {
+  /** Die Dateien, die mitgeschickt wurden. */
+  files: AttachmentInfo[];
+  /** Je abgelehnter Datei ein Satz. */
+  errors: string[];
+  /** false: Es ging gar nichts raus (leer, oder keine Datei war lesbar und kein Text da). */
+  sent: boolean;
+}
+
 export interface DesktopApi {
-  /** Schickt `text` an Claude; im Verlauf gespeichert wird `shown` (ohne den Player-Stand davor). */
-  send(text: string, shown?: string): Promise<void>;
+  /**
+   * Schickt `text` an Claude; im Verlauf gespeichert wird `shown` (ohne den Player-Stand davor).
+   * `files` gehen mit (PDF, Bilder, Word, Text); sie werden nicht gespeichert, nur ihre Namen.
+   */
+  send(text: string, shown?: string, files?: Attachment[]): Promise<SendResult>;
   /** Startet Claude für das aktuelle Gespräch neu ("Erneut versuchen"). */
   reset(): Promise<void>;
   /** Das Gespräch, das gerade offen ist (nach dem Start: das zuletzt benutzte). */

@@ -349,7 +349,16 @@ export function setupSettings(api: DesktopApi, options: SettingsOptions = {}): {
   /** Öffnet die Einstellungen (auf dem Tab `tab`). Erfüllt, sobald sie wieder geschlossen sind. */
   async function open(tab: SettingsTab = "connections"): Promise<void> {
     showTab(tab);
-    const closed = new Promise<void>((resolve) => dialog.addEventListener("close", () => resolve(), { once: true }));
+    // "close" kommt verzögert. Wurde der Dialog eben erst geschlossen und gleich wieder geöffnet, kommt noch
+    // das alte Ereignis an, während er offen ist: das zählt nicht.
+    const closed = new Promise<void>((resolve) => {
+      const onClose = () => {
+        if (dialog.open) return;
+        dialog.removeEventListener("close", onClose);
+        resolve();
+      };
+      dialog.addEventListener("close", onClose);
+    });
     if (!dialog.open) dialog.showModal();
     if (tab === "voice") $("voiceSetup").querySelector<HTMLInputElement>("input")?.focus();
     try {
