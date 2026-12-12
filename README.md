@@ -56,6 +56,11 @@ Fenster (Chat + Player)  <->  Hauptprozess  <->  Claude Code (im Hintergrund, de
   selbst und sind nur für dieses Claude erreichbar (127.0.0.1, zufälliges Kennwort je Start).
 - Fragst du während einer Erklärung nach, hält der Player an. Die App hängt deiner Frage an, wo der Player
   steht, und Claude schiebt die Antwort mit `insert_steps` genau dort ein.
+- **Dateien anhängen**: Büroklammer neben dem Eingabefeld, Datei auf den Chat ziehen oder ein Bild einfügen.
+  Möglich sind PDF, Fotos (PNG, JPG, GIF, WebP), Word (.docx, nur der Text) und Textdateien, bis zu 5 Dateien
+  und 20 MB je Nachricht. Mit einer alten Klausur gibt Claude erst einen Überblick und geht sie dann Aufgabe für
+  Aufgabe mit dir durch. Claude bekommt die Dateien direkt in der Nachricht (es hat keinen Zugriff auf deine
+  Festplatte). Große Fotos werden vorher verkleinert. Im Verlauf bleiben nur die Dateinamen, nicht der Inhalt.
 - Fehlt Claude Code oder ist es nicht angemeldet, führt die Hilfe im Chat zu **Einstellungen > Verbindungen**
   (Zahnrad oben rechts). Siehe unten.
 - Stimmen: Systemstimme, Thorsten und ElevenLabs funktionieren alle, die Erklärung spricht sofort los.

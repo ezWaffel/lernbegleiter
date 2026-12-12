@@ -18,7 +18,10 @@ export function createWebApi(base = "./api/"): DesktopApi {
       body: JSON.stringify(args),
       keepalive: name === "report",
     });
-    if (!res.ok) throw new Error(`${name}: ${res.status}`);
+    if (!res.ok) {
+      const why = await res.json().then((j: { error?: unknown }) => (typeof j.error === "string" ? j.error : ""), () => "");
+      throw new Error(why || `${name}: ${res.status}`);
+    }
     return ((await res.json()) as { result: T }).result;
   }
 
@@ -57,7 +60,7 @@ export function createWebApi(base = "./api/"): DesktopApi {
   });
 
   return {
-    send: (text, shown) => call("send", text, shown),
+    send: (text, shown, files) => call("send", text, shown, files),
     // Ohne Verbindung hilft nur, die Seite neu zu laden (der Server läuft vielleicht wieder).
     reset: () => (connected ? call("reset") : Promise.resolve(location.reload())),
     currentChat: () => call<SavedChat>("currentChat"),

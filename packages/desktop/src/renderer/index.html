@@ -34,11 +34,20 @@
           <ul id="historyList"></ul>
         </div>
         <form class="compose" id="compose">
-          <label class="sr" for="input">Nachricht an Claude</label>
-          <textarea id="input" rows="2" placeholder="Was möchtest du verstehen? Zum Beispiel: Erklär mir Bubblesort." maxlength="4000"></textarea>
-          <button type="submit" id="sendButton" aria-label="Senden" title="Senden (Enter)">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z" /></svg>
-          </button>
+          <ul class="pending" id="pending" aria-label="Angehängte Dateien" hidden></ul>
+          <div class="compose-row">
+            <button type="button" class="attach" id="attachButton" aria-label="Datei anhängen" title="Datei anhängen: PDF, Foto, Word oder Text (zum Beispiel eine alte Klausur)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l8.6-8.6a4 4 0 1 1 5.7 5.7l-8.6 8.6a2 2 0 0 1-2.8-2.8l8.5-8.5" /></svg>
+            </button>
+            <input type="file" id="fileInput" multiple hidden
+              accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.docx,.txt,.md,.csv,.json,.tex,.py,.js,.ts,.java,.c,.cpp,.html,.xml,application/pdf,image/png,image/jpeg,image/gif,image/webp" />
+            <label class="sr" for="input">Nachricht an Claude</label>
+            <textarea id="input" rows="2" placeholder="Was möchtest du verstehen? Zum Beispiel: Erklär mir Bubblesort." maxlength="4000"></textarea>
+            <button type="submit" class="send" id="sendButton" aria-label="Senden" title="Senden (Enter)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z" /></svg>
+            </button>
+          </div>
+          <p class="drop-hint" aria-hidden="true">Datei hier loslassen</p>
         </form>
       </section>
       <main class="stage" aria-label="Erklärung">
@@ -46,7 +55,8 @@
         <div class="welcome" id="welcome">
           <h2>Was möchtest du heute verstehen?</h2>
           <p>Schreib links eine Frage. Claude baut daraus eine Erklärung, die hier gezeichnet und vorgelesen wird.
-            Unterbrich jederzeit mit einer Nachfrage.</p>
+            Unterbrich jederzeit mit einer Nachfrage. Du kannst auch Dateien anhängen, etwa eine alte Klausur als PDF
+            oder Foto: Dann geht ihr sie gemeinsam Aufgabe für Aufgabe durch.</p>
           <div class="ideas" id="ideas"></div>
           <p class="offline">Ohne Claude ausprobieren: <span id="examples"></span></p>
         </div>

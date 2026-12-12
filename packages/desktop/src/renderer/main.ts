@@ -6,7 +6,8 @@ import { elevenLabsVoice, ExplanationPlayer, PiperSpeech, WebSpeech, type Player
 import { EXAMPLES } from "@lernbegleiter/player/examples";
 import { createWebApi } from "./web-api.js";
 import { setupSettings } from "./settings.js";
-import type { ChatEvent, ChatItem, ChatSummary, DesktopApi, PlayerCommand, ProblemKind, SavedChat, ShowScene } from "../shared.js";
+import { fileChip, setupAttachments, type FileKind } from "./attach.js";
+import type { Attachment, ChatEvent, ChatItem, ChatSummary, DesktopApi, PlayerCommand, ProblemKind, SavedChat, ShowScene } from "../shared.js";
 
 const api = (window as unknown as { lernbegleiter?: DesktopApi }).lernbegleiter ?? createWebApi();
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -125,11 +126,18 @@ function context(state: PlayerState): string {
   ].join("\n");
 }
 
-async function ask(text: string, state = player.getState()): Promise<void> {
+async function ask(text: string, state = player.getState(), files: Attachment[] = [], infos: { name: string; kind: FileKind }[] = []): Promise<void> {
   if (state.status === "playing") player.pauseForAnswer();
   const prefix = context(player.getState());
-  bubble("user", text);
-  await api.send(prefix + text, text);
+  const li = userBubble(text, infos);
+  try {
+    const result = await api.send(prefix + text, text, files.length ? files : undefined);
+    for (const error of result?.errors ?? []) note(error, "note warn");
+    // Keine Datei war lesbar und keine Frage dabei: Dann ging nichts raus.
+    if (result && !result.sent) li.remove();
+  } catch (error) {
+    note(`Die Nachricht ging nicht raus: ${error instanceof Error ? error.message : String(error)}`, "note warn");
+  }
 }
 
 // ---------------------------------------------------------------- Chat
@@ -139,6 +147,21 @@ function item(kind: string, smooth = true): HTMLLIElement {
   li.className = kind;
   messages.append(li);
   li.scrollIntoView({ block: "end", behavior: smooth ? "smooth" : "instant" });
+  return li;
+}
+
+/** Eine eigene Nachricht, mit den angehängten Dateien darüber. */
+function userBubble(text: string, files: readonly { name: string; kind: FileKind }[] = [], smooth = true): HTMLLIElement {
+  const li = item("user", smooth);
+  if (files.length) {
+    const ul = document.createElement("ul");
+    ul.className = "files";
+    ul.setAttribute("aria-label", "Angehängte Dateien");
+    ul.append(...files.map((f) => fileChip(f)));
+    li.append(ul);
+  }
+  if (text) li.append(text);
+  else li.classList.add("only-files");
   return li;
 }
 
@@ -278,12 +301,67 @@ api.onChat((e: ChatEvent) => {
   $<HTMLButtonElement>("sendButton").setAttribute("aria-busy", String(busy));
 });
 
-$("compose").addEventListener("submit", (e) => {
+// ---------------------------------------------------------------- Dateien anhängen
+
+const compose = $<HTMLFormElement>("compose");
+const fileInput = $<HTMLInputElement>("fileInput");
+const attachments = setupAttachments($("pending"));
+
+function addFiles(files: Iterable<File>): void {
+  for (const error of attachments.add(files)) note(error, "note warn");
+  input.focus();
+}
+
+$("attachButton").addEventListener("click", () => fileInput.click());
+fileInput.addEventListener("change", () => {
+  if (fileInput.files) addFiles([...fileInput.files]);
+  fileInput.value = "";
+});
+// Fotos oder Bildschirmfotos aus der Zwischenablage.
+input.addEventListener("paste", (e) => {
+  const files = [...(e.clipboardData?.files ?? [])];
+  if (!files.length) return;
+  e.preventDefault();
+  addFiles(files);
+});
+// Ziehen und Ablegen auf den Chat. Überall sonst darf eine abgelegte Datei das Fenster nicht ersetzen.
+const hasFiles = (e: DragEvent) => [...(e.dataTransfer?.types ?? [])].includes("Files");
+let dragDepth = 0;
+const chatPanel = compose.closest(".chat") ?? compose;
+document.addEventListener("dragover", (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = chatPanel.contains(e.target as Node) && !compose.hidden ? "copy" : "none";
+});
+document.addEventListener("drop", (e) => {
+  if (hasFiles(e)) e.preventDefault();
+});
+chatPanel.addEventListener("dragenter", (e) => {
+  if (!hasFiles(e as DragEvent) || compose.hidden) return;
+  dragDepth++;
+  compose.classList.add("dragging");
+});
+chatPanel.addEventListener("dragleave", () => {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) compose.classList.remove("dragging");
+});
+chatPanel.addEventListener("drop", (e) => {
+  dragDepth = 0;
+  compose.classList.remove("dragging");
+  const files = [...((e as DragEvent).dataTransfer?.files ?? [])];
+  if (files.length && !compose.hidden) addFiles(files);
+});
+
+compose.addEventListener("submit", (e) => {
   e.preventDefault();
   const text = input.value.trim();
-  if (!text) return;
+  if (!text && !attachments.count()) return;
   input.value = "";
-  void ask(text);
+  void attachments.take().then(({ files, infos, errors }) => {
+    for (const error of errors) note(error, "note warn");
+    if (!text && !files.length) return;
+    return ask(text, player.getState(), files, infos);
+  });
 });
 input.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -304,7 +382,7 @@ function renderChat(chat: SavedChat): void {
   player.pause();
   let last: ShowScene | null = null;
   for (const it of chat.items as ChatItem[]) {
-    if (it.kind === "user") item("user", false).textContent = it.text;
+    if (it.kind === "user") userBubble(it.text, it.files ?? [], false);
     else if (it.kind === "assistant") item("assistant", false).textContent = it.text;
     else {
       last = { playerId: it.playerId ?? "", topic: it.topic, steps: it.steps };

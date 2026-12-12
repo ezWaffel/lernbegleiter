@@ -35,7 +35,7 @@ async function boot(): Promise<void> {
   });
   core = c;
 
-  ipcMain.handle("chat:send", (_e, text: unknown, shown: unknown) => c.send(text, shown));
+  ipcMain.handle("chat:send", (_e, text: unknown, shown: unknown, files: unknown) => c.send(text, shown, files));
   ipcMain.handle("chat:reset", () => c.reset());
   ipcMain.handle("chats:current", () => c.currentChat());
   ipcMain.handle("chats:list", () => c.listChats());

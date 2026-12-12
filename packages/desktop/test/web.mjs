@@ -10,6 +10,7 @@ import { mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { crc32, deflateSync } from "node:zlib";
 import { launch, watchdog } from "../../server/test/browser.mjs";
 
 const shots = process.argv.slice(2).find((a) => !a.startsWith("--"));
@@ -64,6 +65,35 @@ function silentWav() {
   b.writeUInt32LE(n * 2, 40);
   return b;
 }
+/** Ein einfarbiges PNG in der gewünschten Größe. */
+function png(width, height) {
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type, "latin1"), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(td));
+    return Buffer.concat([len, td, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const row = Buffer.alloc(1 + width * 3, 0x80);
+  row[0] = 0;
+  const raw = Buffer.concat(Array.from({ length: height }, () => row));
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+/** Ein kleines, gültiges PDF mit einer Zeile Text. */
+const PDF = Buffer.from(
+  "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n" +
+    "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 100]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n" +
+    "4 0 obj<</Length 44>>stream\nBT /F1 18 Tf 20 40 Td (Aufgabe 1: 17*3) Tj ET\nendstream endobj\n" +
+    "5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n",
+  "latin1",
+);
+
 async function open(url) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   const errors = [];
@@ -186,6 +216,61 @@ console.log(`Web-Version: ${server.url}`);
   noErrors(errors);
   await page.close();
   console.log("Verlauf: bestanden.");
+}
+
+// 2b. Dateien anhängen: Büroklammer, Kärtchen, Ablehnen mit Begründung, verkleinerte Fotos, im Verlauf.
+{
+  const { page, errors } = await open(server.url);
+  await ready(page);
+  await page.getByRole("button", { name: "Neues Gespräch" }).click();
+  await until(page, () => document.querySelectorAll("#messages li").length === 0, null, 5000);
+  await ready(page);
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Datei anhängen" }).click();
+  await (await chooser).setFiles([
+    { name: "Klausur 2024.pdf", mimeType: "application/pdf", buffer: PDF },
+    { name: "Foto.png", mimeType: "image/png", buffer: png(3200, 1600) },
+    { name: "notizen.txt", mimeType: "text/plain", buffer: Buffer.from("Größte Hürde: Aufgabe 3") },
+    { name: "programm.exe", mimeType: "application/octet-stream", buffer: Buffer.from("MZ") },
+  ]);
+  assert.equal(await page.locator("#pending .file").count(), 3, "drei Dateien als Kärtchen");
+  assert.match(await page.locator("#messages .note.warn").innerText(), /programm\.exe.*nicht lesen/, "unpassende Datei abgelehnt, mit Grund");
+  await page.getByRole("button", { name: "notizen.txt entfernen" }).click();
+  assert.equal(await page.locator("#pending .file").count(), 2, "Kärtchen lässt sich entfernen");
+  if (shots) await page.screenshot({ path: join(shots, "web-4b-anhang.png") });
+  const answer = await ask(page, "DATEIEN?", /Blöcke/);
+  assert.equal(await page.locator("#pending .file").count(), 0, "nach dem Senden leer");
+  const parts = answer.replace(/^Blöcke: /, "").split(" | ");
+  assert.match(parts[0], /^label:\[Datei 1: Klausur 2024\.pdf \(PDF\)\]$/);
+  assert.match(parts[1], /^document:application\/pdf:\d+$/);
+  assert.match(parts[2], /^label:\[Datei 2: Foto\.jpg \(Bild\)\]$/, "großes Foto als JPEG verkleinert");
+  assert.match(parts[3], /^image:image\/jpeg:\d+$/);
+  assert.equal(parts.at(-1), "text", "die Frage kommt nach den Dateien");
+  assert.deepEqual(await page.locator("#messages .user").last().locator(".file .name").allInnerTexts(), ["Klausur 2024.pdf", "Foto.png"]);
+
+  // Nur eine Datei, ohne Frage: geht auch, Claude bekommt einen Satz dazu.
+  await page.locator("#fileInput").setInputFiles({ name: "blatt.md", mimeType: "text/markdown", buffer: Buffer.from("# Übung\nDATEIEN?") });
+  const n = await page.locator("#messages .assistant").count();
+  await page.getByRole("button", { name: "Senden" }).click();
+  await until(page, (n) => document.querySelectorAll("#messages .assistant").length > n && document.getElementById("state").dataset.state === "ready", n);
+  assert.equal(await page.locator("#messages .user.only-files").count(), 1, "Nachricht nur mit Datei");
+
+  // Nach dem Neuladen stehen die Dateinamen noch da (der Inhalt wird nicht gespeichert).
+  await page.reload();
+  await until(page, () => document.querySelectorAll("#messages .user .file").length === 3, null, 10_000);
+  const saved = (await readdir(join(userData, "chats"))).filter((f) => f.endsWith(".json"));
+  const { readFile } = await import("node:fs/promises");
+  const contents = await Promise.all(saved.map((f) => readFile(join(userData, "chats", f), "utf8")));
+  assert.ok(contents.some((c) => c.includes("Klausur 2024.pdf")), "Dateiname gespeichert");
+  assert.ok(!contents.some((c) => c.includes("JVBERi0")), "Dateiinhalt nicht gespeichert");
+
+  // Zu groß für die Web-Version: eine klare Meldung statt eines Absturzes.
+  const base = server.url.replace(/\/$/, "");
+  const huge = await fetch(`${base}/api/send`, { method: "POST", headers: { "content-type": "application/json", "x-lernbegleiter": "1" }, body: JSON.stringify(["x", "x", [{ name: "a.pdf", data: "A".repeat(33 * 1024 * 1024) }]]) });
+  assert.equal(huge.status, 413, "zu große Nachricht abgewiesen");
+  noErrors(errors);
+  await page.close();
+  console.log("Dateien anhängen: bestanden.");
 }
 
 // 3. Fremde Webseiten dürfen den Lernbegleiter nicht bedienen.
@@ -325,7 +410,7 @@ console.log(`Web-Version: ${server.url}`);
   await ui("select.voice").selectOption("elevenlabs");
   await dialog.waitFor();
   assert.equal(await dialog.getByRole("tab", { name: "Stimme" }).getAttribute("aria-selected"), "true");
-  assert.match(await ui("[data-ui=setup]").innerText(), /in den Einstellungen/);
+  await ui("[data-ui=setup]").getByText(/in den Einstellungen/).waitFor({ timeout: 5000 });
   await dialog.getByLabel("API-Schlüssel", { exact: true }).fill("sk_falsch");
   await dialog.getByRole("button", { name: "Speichern und testen" }).click();
   await dialog.getByText("ElevenLabs hat den Schlüssel abgelehnt.").waitFor();

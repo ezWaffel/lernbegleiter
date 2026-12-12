@@ -7,7 +7,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createLernbegleiterServer, PlayerStore } from "@lernbegleiter/server/lib";
 import type { PlayerState, Step } from "@lernbegleiter/player/model";
-import type { ChatEvent, ChatSummary, ConnectionEvent, PlayerCommand, SavedChat, ShowScene } from "../shared.js";
+import type { ChatEvent, ChatSummary, ConnectionEvent, PlayerCommand, SavedChat, SendResult, ShowScene } from "../shared.js";
+import { prepareAttachments } from "./attachments.js";
 import { ChatStore, record, transcript } from "./chats.js";
 import { ClaudeSession, SERVER_NAME } from "./claude.js";
 import { Connections } from "./connections.js";
@@ -176,11 +177,17 @@ export class LernbegleiterCore {
     return [this.#status, this.#problem].filter((e): e is ChatEvent => e !== null);
   }
 
-  send(text: unknown, shown?: unknown): void {
-    if (typeof text !== "string" || !text.trim()) return;
-    if (record.user(this.#chat, (typeof shown === "string" ? shown : text).slice(0, 20_000))) this.#save();
+  send(text: unknown, shown?: unknown, files?: unknown): SendResult {
+    const words = typeof text === "string" ? text.slice(0, 20_000) : "";
+    const { blocks, infos, errors } = prepareAttachments(files);
+    if (!words.trim() && !infos.length) return { files: [], errors, sent: false };
+    const visible = (typeof shown === "string" ? shown : words).slice(0, 20_000);
+    if (record.user(this.#chat, visible, infos)) this.#save();
+    // Nur Dateien, keine Frage: Claude soll trotzdem wissen, dass es losgehen kann.
+    const message = words.trim() && (visible.trim() || !infos.length) ? words : `${words}Ich habe dir ${infos.length === 1 ? "eine Datei" : "Dateien"} geschickt. Schau sie dir an und lass uns damit lernen.`;
     // Läuft die erste Suche nach Claude Code noch, wartet die Nachricht darauf.
-    void this.connections.whenScanned().then(() => this.#claude.send(text.slice(0, 20_000)));
+    void this.connections.whenScanned().then(() => this.#claude.send(message, blocks));
+    return { files: infos, errors, sent: true };
   }
 
   /** "Erneut versuchen": Claude Code neu suchen (vielleicht gerade von Hand installiert) und neu starten. */

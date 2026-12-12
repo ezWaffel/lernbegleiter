@@ -7,6 +7,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { ChatEvent, ProblemKind } from "../shared.js";
 import type { Resolved } from "./connections.js";
 import { spawnSpec } from "./locate.js";
+import type { ContentBlock } from "./attachments.js";
 
 export const TOOLS = ["show_explanation", "insert_steps", "get_player_state"] as const;
 export const SERVER_NAME = "lernbegleiter";
@@ -167,7 +168,7 @@ export class ClaudeSession {
   #stopping = false;
   #resume: string | undefined;
   /** Die letzte Nachricht, falls sie nach einem gescheiterten Fortsetzen noch einmal raus muss. */
-  #lastSent: string | null = null;
+  #lastSent: { text: string; blocks: ContentBlock[] } | null = null;
   /** Wird der nächsten Nachricht vorangestellt (nach einem gescheiterten Fortsetzen). */
   #preface = "";
 
@@ -267,7 +268,7 @@ export class ClaudeSession {
         this.#resume = undefined;
         const pending = wasBusy ? this.#lastSent : null;
         this.#preface = this.#o.onResumeFailed?.(pending !== null) ?? "";
-        if (pending !== null) this.send(pending);
+        if (pending !== null) this.send(pending.text, pending.blocks);
         else this.start();
         return;
       }
@@ -278,15 +279,16 @@ export class ClaudeSession {
     return true;
   }
 
-  /** Schickt eine Nachricht des Nutzers. Startet Claude, falls nötig. */
-  send(text: string): boolean {
+  /** Schickt eine Nachricht des Nutzers, mit Dateien davor (`blocks`). Startet Claude, falls nötig. */
+  send(text: string, blocks: ContentBlock[] = []): boolean {
     if (!this.start() || !this.#proc) return false;
     this.#busy = true;
-    this.#lastSent = text;
+    this.#lastSent = { text, blocks };
     this.#o.emit({ type: "status", state: "busy" });
-    const full = this.#preface + text;
+    const preface = this.#preface;
     this.#preface = "";
-    const message = { type: "user", message: { role: "user", content: [{ type: "text", text: full }] } };
+    const content: ContentBlock[] = [...(preface ? [{ type: "text" as const, text: preface.trimEnd() }] : []), ...blocks, { type: "text", text }];
+    const message = { type: "user", message: { role: "user", content } };
     this.#proc.stdin.write(`${JSON.stringify(message)}\n`);
     return true;
   }

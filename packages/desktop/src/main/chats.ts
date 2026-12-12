@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Step } from "@lernbegleiter/player/model";
-import type { ChatItem, ChatSummary, SavedChat } from "../shared.js";
+import type { AttachmentInfo, ChatItem, ChatSummary, SavedChat } from "../shared.js";
 
 const ID = /^[0-9a-z-]{8,64}$/;
 const MAX_ITEMS = 2000;
@@ -15,15 +15,21 @@ const MAX_ITEMS = 2000;
 /** Der Titel eines Gesprächs: der Anfang der ersten Frage, eine Zeile. */
 export function chatTitle(items: readonly ChatItem[]): string {
   const first = items.find((i) => i.kind === "user");
-  const text = (first?.text ?? "").replace(/\s+/g, " ").trim();
+  const text = (first?.text || first?.files?.[0]?.name || "").replace(/\s+/g, " ").trim();
   if (!text) return "Neues Gespräch";
   return text.length > 60 ? `${text.slice(0, 57).trimEnd()} …` : text;
+}
+
+function isFileInfo(v: unknown): v is AttachmentInfo {
+  if (!v || typeof v !== "object") return false;
+  const f = v as Record<string, unknown>;
+  return typeof f.name === "string" && (f.kind === "pdf" || f.kind === "image" || f.kind === "text") && typeof f.size === "number";
 }
 
 function isItem(v: unknown): v is ChatItem {
   if (!v || typeof v !== "object") return false;
   const i = v as Record<string, unknown>;
-  if (i.kind === "user") return typeof i.text === "string";
+  if (i.kind === "user") return typeof i.text === "string" && (i.files === undefined || (Array.isArray(i.files) && i.files.every(isFileInfo)));
   if (i.kind === "assistant") return typeof i.text === "string" && typeof i.id === "string";
   if (i.kind === "scene") return typeof i.topic === "string" && Array.isArray(i.steps);
   return false;
@@ -124,10 +130,10 @@ export class ChatStore {
 
 /** Ändert ein Gespräch so, wie es das Fenster zeigt. Gibt true zurück, wenn sich etwas geändert hat. */
 export const record = {
-  user(chat: SavedChat, text: string): boolean {
+  user(chat: SavedChat, text: string, files: AttachmentInfo[] = []): boolean {
     const t = text.trim();
-    if (!t) return false;
-    chat.items.push({ kind: "user", text: t });
+    if (!t && !files.length) return false;
+    chat.items.push({ kind: "user", text: t, ...(files.length ? { files: files.map((f) => ({ ...f })) } : {}) });
     return true;
   },
   /** Der fertige Text einer Antwort. Kommt dieselbe Nachricht noch einmal, wird sie ersetzt. */
@@ -160,7 +166,7 @@ export const record = {
 /** Für Claude, wenn die alte Sitzung nicht mehr fortgesetzt werden kann: das bisherige Gespräch in Kurzform. */
 export function transcript(chat: SavedChat, max = 6000): string {
   const lines = chat.items.map((i) =>
-    i.kind === "user" ? `Lernende/r: ${i.text}` : i.kind === "assistant" ? `Du: ${i.text}` : `(Du hast eine Erklärung gezeigt: "${i.topic}", ${i.steps.length} Schritte)`,
+    i.kind === "user" ? `Lernende/r: ${i.text}${i.files?.length ? ` [hat Dateien geschickt: ${i.files.map((f) => f.name).join(", ")}; ihr Inhalt ist nicht mehr da]` : ""}` : i.kind === "assistant" ? `Du: ${i.text}` : `(Du hast eine Erklärung gezeigt: "${i.topic}", ${i.steps.length} Schritte)`,
   );
   let text = lines.join("\n");
   if (text.length > max) text = `…\n${text.slice(-max)}`;
