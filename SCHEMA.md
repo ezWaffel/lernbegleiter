@@ -1,10 +1,14 @@
 # Das Szenen-Format
 
-Eine Szene ist JSON. Claude schreibt es, der Player spielt es ab. Das Format ist absichtlich klein:
-acht Element-Typen, keine Koordinaten, keine freien Farben. Das Layout macht der Player.
+Eine Szene ist JSON. Claude schreibt es, der Player zeichnet es auf eine freie Zeichenfläche, bewegt es
+und spricht dazu. Claude legt Formen an Koordinaten ab und sagt, wie sie sich bewegen: Pakete wandern über
+Leitungen, Zahlen tauschen die Plätze, Kurven verformen sich, Pendel schwingen. So passt die Darstellung zu
+jedem Fach, von Informatik über Mathe bis zu Physik und Netzwerken.
 
 Die verbindliche Fassung steht in `packages/player/src/schema.ts` (Zod). Was Claude als
-Werkzeug-Schema sieht, wird daraus erzeugt, samt aller Beschreibungen und Beispiele.
+Werkzeug-Schema sieht, wird daraus erzeugt, samt aller Beschreibungen und Beispiele. Bereinigt, geplant und
+geprüft wird in `packages/player/src/canvas.ts`, gezeichnet in `packages/player/src/canvas-renderer.ts`
+(SVG, Bewegungen mit GSAP). Beispiele aus allen Fächern stehen in `packages/player/src/examples.ts`.
 
 ## Szene
 
@@ -19,15 +23,166 @@ Werkzeug-Schema sieht, wird daraus erzeugt, samt aller Beschreibungen und Beispi
 |---|---|---|
 | `id` | ja | kurz und eindeutig, z. B. `"s1"` |
 | `say` | ja | wird vorgelesen: 1-3 Sätze gesprochene Sprache, keine Sonderzeichen |
-| `show` | nein | Elemente, die neu erscheinen oder sich ändern (höchstens 8) |
-| `hide` | nein | IDs, die verschwinden |
-| `highlight` | nein | IDs, die in **diesem** Schritt hervorgehoben sind |
+| `draw` | nein | Formen, die neu erscheinen oder sich ändern (gleiche `id`), höchstens 40 |
+| `animate` | nein | Bewegungen in diesem Schritt, höchstens 24 |
+| `hide` | nein | IDs, die zu Beginn des Schritts verschwinden (Linien an ihnen mit) |
+| `highlight` | nein | IDs, die in **diesem** Schritt leuchten |
 | `note` | nein | Merksatz unten im Bild, höchstens 60 Zeichen, gilt für **diesen** Schritt |
 | `quiz` | nein | eine Verständnisfrage nach dem Vorlesen (siehe unten) |
 
-Das Bild baut sich auf: Was einmal gezeigt wurde, bleibt stehen, bis es mit `hide` verschwindet.
+Das Bild baut sich auf: Was einmal gezeichnet wurde, bleibt stehen, bis es mit `hide` verschwindet. Was
+sich bewegt hat, bleibt dort, wo die Bewegung endet.
 
-## Elemente
+## Die Zeichenfläche
+
+960 breit, 540 hoch, `x` nach rechts, `y` nach **unten**, `(0, 0)` oben links. Der Player skaliert sie auf
+die verfügbare Breite. Der Prüfer meldet Formen, die über den Rand ragen, und Texte, die sich überdecken.
+
+## Formen
+
+```json
+{ "type": "rect",    "id": "paket", "x": 200, "y": 220, "w": 120, "h": 44, "text": "GET /", "color": "blue", "fill": "solid" }
+{ "type": "circle",  "id": "knoten", "x": 480, "y": 270, "r": 30, "text": "A" }
+{ "type": "ellipse", "id": "wolke", "x": 270, "y": 110, "rx": 110, "ry": 45, "text": "Wolke", "color": "gray" }
+{ "type": "line",    "id": "kabel", "from": "browser", "to": "server", "arrow": "end", "bend": 0.3, "text": "Anfrage" }
+{ "type": "path",    "id": "fluss", "points": [[700, 360], [640, 420], [440, 445]], "smooth": true, "arrow": "end" }
+{ "type": "polygon", "id": "dreieck", "points": [[290, 333], [466, 333], [290, 201]] }
+{ "type": "arc",     "id": "alpha", "x": 290, "y": 333, "r": 30, "start": 0, "end": 90, "fill": "light", "text": "α" }
+{ "type": "text",    "id": "zaehler", "x": 480, "y": 420, "text": "Dauer: {} ms", "value": 0, "size": 24 }
+{ "type": "math",    "id": "satz", "x": 780, "y": 190, "latex": "a^2 + b^2 = c^2", "size": 36 }
+{ "type": "icon",    "id": "server", "name": "server", "x": 810, "y": 250, "size": 90, "color": "teal" }
+{ "type": "code",    "id": "c1", "x": 330, "y": 330, "text": "GET / HTTP/1.1\nHost: beispiel.de", "highlightLines": [1] }
+{ "type": "table",   "id": "vgl", "x": 300, "y": 120, "columns": ["", "TCP", "UDP"], "rows": [["Tempo", "langsamer", "schneller"]] }
+{ "type": "axes",    "id": "ks", "x": 70, "y": 40, "w": 520, "h": 460, "xRange": [-4, 4], "yRange": [-2, 8], "grid": true }
+{ "type": "curve",   "id": "f", "in": "ks", "fn": "a*(x-d)^2+c", "params": { "a": 1, "d": 0, "c": 0 }, "text": "f" }
+{ "type": "point",   "id": "p", "in": "ks", "on": "f", "x": -2.5, "y": 0, "text": "P" }
+{ "type": "spring",  "id": "feder", "from": [100, 80], "to": "masse", "coils": 10 }
+{ "type": "group",   "id": "pendel", "x": 300, "y": 80, "children": [
+  { "type": "line", "id": "faden", "from": [0, 0], "to": [0, 260] },
+  { "type": "circle", "id": "kugel", "x": 0, "y": 260, "r": 28, "fill": "solid" } ] }
+```
+
+- **rect, circle, ellipse, polygon**: Flächen, optional mit `text` in der Mitte (bricht um, wird bei Bedarf kleiner).
+- **line**: Enden als `[x, y]` oder als ID einer Form; dann sitzt das Ende an deren Rand und folgt jeder Bewegung.
+- **path**: Linienzug durch Punkte, auch als Bahn für `along`.
+- **arc**: Bogen oder Winkelmarkierung, Winkel mathematisch (0 = rechts, 90 = oben).
+- **text**: freier Text; mit `value` steht die Zahl für `{}` und kann mit `count` zählen.
+- **math**: LaTeX ohne Dollarzeichen, KaTeX-Umfang. Im JSON Backslashes verdoppeln.
+- **icon**: Symbol aus der festen Liste in `packages/player/src/icons.ts` (Lucide, ISC-Lizenz), z. B. `server`,
+  `datenbank`, `browser`, `computer`, `person`, `zahnrad`, `sonne`, `wasser`, `thermometer`, `atom`, `dna`.
+- **code, table**: Code mit markierten Zeilen, kleine Tabelle mit markierten Zeilen, Spalten oder Zellen.
+- **axes, curve, point**: Koordinatensystem, Funktionsgraph (Term mit Parametern), Punkt (auch auf einer Kurve).
+  Formen mit `in: "<axes-id>"` stehen in dessen Einheiten.
+- **spring**: Feder, die sich mit ihren Enden dehnt und staucht.
+- **group**: Formen, die sich gemeinsam bewegen und um den Ursprung der Gruppe drehen.
+
+Für alle Formen optional: `color` (`ink`, `gray`, `blue`, `green`, `red`, `orange`, `yellow`, `purple`,
+`teal`, `pink`, `accent`, `paper` oder `#rrggbb`; die Namen passen sich hellem und dunklem Design an),
+`fill` (`light`, `solid`, `none`), `stroke`, `dash`, `opacity`, `rotate`, `scale`, `pivot`, `enter`
+(`fade`, `draw`, `grow`, `pop`, `none`), `sentence` (erscheint mit diesem Satz von `say`) und `at`
+(Sekunden danach).
+
+## Bewegungen
+
+```json
+{ "do": "along", "target": "paket", "path": "kabel", "sentence": 2, "duration": 2 }
+{ "do": "swap", "target": "c0", "with": "c1" }
+{ "do": "change", "target": "f", "to": { "params": { "a": 3 } } }
+{ "do": "rotate", "target": "pendel", "to": -35, "duration": 1.4, "ease": "sine", "loop": true, "yoyo": true }
+{ "do": "count", "target": "zaehler", "to": 85 }
+```
+
+| `do` | Was passiert |
+|---|---|
+| `move` | an `to: [x, y]` oder um `by: [dx, dy]` |
+| `rotate`, `scale`, `fade`, `color` | auf den Wert `to` (bei `rotate` auch `by`) |
+| `change` | beliebige Felder weich ändern: Größe, Text, Kurvenparameter, markierte Code-Zeilen … |
+| `along` | entlang einer Linie, eines Wegs, Kreises, einer Kurve oder Punkte, mit `turn` in Fahrtrichtung |
+| `swap` | zwei Formen tauschen im Bogen die Plätze |
+| `count` | die Zahl eines Texts zählt hoch oder herunter |
+| `draw`, `erase` | Umriss zeichnet sich bzw. verschwindet rückwärts |
+| `pulse`, `shake` | kurz größer bzw. wackeln, danach wie vorher |
+| `stop` | beendet Schleifen auf der Form |
+
+Zeit: Jede Bewegung startet mit dem Satz `sentence` (ab 1) des `say`-Texts, nachdem dessen neue Formen
+erschienen sind, plus `at` Sekunden. `duration` und `ease` (`smooth`, `linear`, `in`, `out`, `sine`,
+`bounce`, `elastic`, `back`) steuern den Verlauf, `times` und `yoyo` wiederholen. Mit `loop` läuft eine
+Bewegung endlos weiter, auch über die folgenden Schritte, bis `stop`, eine neue Bewegung derselben Art
+oder `hide`. Mehrere Ziele laufen mit `stagger` versetzt.
+
+Der Player wartet am Ende eines Schritts, bis die Bewegungen fertig sind. Pausieren hält alles an, Springen
+zeigt den fertigen Zustand des Schritts, und wer "Bewegung reduzieren" eingestellt hat, sieht gleich das Ende.
+
+## Quiz
+
+Ein Schritt darf eine Verständnisfrage haben. Der Player liest `say` vor, stellt dann die Frage und wartet,
+bis der Lernende eine Antwort anklickt (oder 1-4 bzw. A-D drückt). "Weiter" oder die Leertaste überspringt.
+
+```json
+{ "id": "s8", "say": "Teste dich kurz selbst.",
+  "quiz": { "question": "Was schickt der Server auf ein SYN?", "options": ["ACK", "SYN-ACK", "Nichts"],
+            "answer": 2, "explain": "Er bestätigt und schickt seine eigene Startnummer mit." } }
+```
+
+| Feld | Pflicht | Bedeutung |
+|---|---|---|
+| `question` | ja | die Frage, kurz und eindeutig |
+| `options` | ja | 2 bis 4 kurze Antworten |
+| `answer` | ja | Nummer der richtigen Antwort, ab 1 gezählt |
+| `explain` | nein | ein Satz, warum, erscheint nach der Antwort |
+
+Bei einer falschen Antwort schickt der Player (wo `onAsk` gesetzt ist) eine Nachricht an Claude, die mit
+`Quiz:` beginnt. Claude erklärt den Denkfehler dann mit `insert_steps` hinter dem Quiz-Schritt. Der
+Player-Stand (`getState().quiz`) zeigt Frage, richtige und gewählte Antwort.
+
+## Einschieben
+
+`insertSteps("s2", [...])` (im Werkzeug: `insert_steps`) fügt Schritte hinter `s2` ein. Sie sehen das
+Bild, wie es nach `s2` ist, und dürfen dessen IDs benutzen, bewegen und hervorheben. Im letzten
+eingeschobenen Schritt wieder ausblenden, was nur für die Antwort da war, und zurücksetzen, was bewegt wurde:
+
+```json
+[
+  { "id": "q1", "say": "Das Paket ist reiner Text.",
+    "draw": [{ "type": "code", "id": "get-text", "x": 330, "y": 330, "text": "GET / HTTP/1.1", "highlightLines": [1] }] },
+  { "id": "q2", "say": "Weiter geht's mit dem Paket.", "hide": ["get-text"] }
+]
+```
+
+Danach holt der Player den Rest des unterbrochenen Satzes nach und macht weiter.
+
+## Was bei Fehlern passiert
+
+Nichts davon bricht die Erklärung ab. Alles steht als Warnung in der Konsole, und Claude bekommt die
+Warnungen als Antwort des Werkzeugs, damit es nachbessern kann:
+
+| Fehler | Folge |
+|---|---|
+| unbekannter Typ, fehlendes Pflichtfeld | Form wird übersprungen |
+| Linie zeigt auf eine Form, die nicht im Bild ist | Linie wird übersprungen |
+| Bewegung auf Unbekanntes, unbekanntes `do` | Bewegung wird übersprungen |
+| Feld, das `change` nicht ändern kann | wird ignoriert |
+| unlesbarer Term in `curve` | Kurve wird übersprungen |
+| unbekanntes `icon` | Symbol wird übersprungen |
+| Form ragt über den Rand, Texte überdecken sich | Hinweis an Claude, gezeichnet wird trotzdem |
+| zu viele Schleifen gleichzeitig | die ältesten enden |
+| `highlight` auf Unbekanntes | wird übersprungen |
+| `hide` auf Unbekanntes | gar nichts, ist kein Fehler |
+| doppelte Schritt-ID | wird umbenannt (`s2-2`) |
+| `note` zu lang | wird gekürzt |
+| unlesbare Formel | wird als Text gezeigt |
+| kaputtes `quiz` (z. B. `answer` fehlt) | Quiz fällt weg, der Schritt bleibt |
+| weniger als 4 Schritte | läuft trotzdem |
+| mehr als 20 Schritte | der Rest entfällt |
+
+## Anhang: das alte Format
+
+Ältere Szenen (zum Beispiel gespeicherte Gespräche) beschreiben das Bild mit `show` statt `draw` und lassen
+den Player das Layout berechnen. Der Player spielt sie weiter ab, Schritt für Schritt: Ein Schritt mit
+`draw` oder `animate` kommt auf die Zeichenfläche, einer mit `show` in das alte Bild. Die Beispiele dazu
+stehen in `packages/player/src/examples-classic.ts`, das Schema in `ClassicStepsSchema`.
+
+### Elemente
 
 ```json
 { "type": "box",     "id": "browser", "label": "Browser", "group": "Dein Gerät", "icon": "browser", "tone": "good" }
@@ -53,7 +208,7 @@ Das Bild baut sich auf: Was einmal gezeigt wurde, bleibt stehen, bis es mit `hid
 - **sequence**: ein Sequenzdiagramm, Nachrichten zwischen Beteiligten in zeitlicher Reihenfolge (siehe unten).
 - **plot**: ein Funktionsgraph mit Achsen, bis zu drei Kurven und markierten Punkten (siehe unten).
 
-## Symbole und Farbtöne
+### Symbole und Farbtöne
 
 Eine Box darf ein Symbol (`icon`) und einen Farbton (`tone`) haben. Beides ist optional und nur dann gut,
 wenn es etwas sagt: Das Symbol macht ein Ding auf einen Blick erkennbar, der Ton bewertet es.
@@ -68,7 +223,7 @@ und Varianten (`database`, `user`, `schlüssel`, `rot`, `warning`) werden übers
 Warnung weg und die Box bleibt. Eine hervorgehobene Box mit Ton behält ihre Farbe und bekommt den Rahmen der
 Hervorhebung. Auch Beteiligte eines Sequenzdiagramms dürfen ein `icon` haben.
 
-## Sequenzdiagramme
+### Sequenzdiagramme
 
 Für Protokolle und Abläufe, bei denen die Reihenfolge der Nachrichten die Sache ist: HTTP, TCP-Handshake,
 Login, DNS. Die Beteiligten stehen oben nebeneinander, die Zeit läuft nach unten.
@@ -85,7 +240,7 @@ Schleife: etwas, das der Beteiligte bei sich selbst tut. `reply: true` zeichnet 
 **Nachricht für Nachricht aufbauen.** Wie bei Tabellen: dasselbe Diagramm (gleiche `id`) in jedem Schritt mit
 einer Nachricht mehr zeigen und die neue hervorheben. Nur die neue wächst vom Absender zum Empfänger.
 
-## Funktionsgraphen
+### Funktionsgraphen
 
 | Feld | Pflicht | Bedeutung |
 |---|---|---|
@@ -99,29 +254,7 @@ einer Nachricht mehr zeigen und die neue hervorheben. Nur die neue wächst vom A
 (`2x`). Der Player rechnet selbst, ohne `eval`: Alles andere ist kein gültiger Term. Neue Kurven zeichnen
 sich sichtbar; für einen Vergleich denselben Graphen mit einer weiteren Kurve erneut zeigen.
 
-## Quiz
-
-Ein Schritt darf eine Verständnisfrage haben. Der Player liest `say` vor, stellt dann die Frage und wartet,
-bis der Lernende eine Antwort anklickt (oder 1-4 bzw. A-D drückt). "Weiter" oder die Leertaste überspringt.
-
-```json
-{ "id": "s8", "say": "Teste dich kurz selbst.",
-  "quiz": { "question": "Was schickt der Server auf ein SYN?", "options": ["ACK", "SYN-ACK", "Nichts"],
-            "answer": 2, "explain": "Er bestätigt und schickt seine eigene Startnummer mit." } }
-```
-
-| Feld | Pflicht | Bedeutung |
-|---|---|---|
-| `question` | ja | die Frage, kurz und eindeutig |
-| `options` | ja | 2 bis 4 kurze Antworten |
-| `answer` | ja | Nummer der richtigen Antwort, ab 1 gezählt |
-| `explain` | nein | ein Satz, warum, erscheint nach der Antwort |
-
-Bei einer falschen Antwort schickt der Player (wo `onAsk` gesetzt ist) eine Nachricht an Claude, die mit
-`Quiz:` beginnt. Claude erklärt den Denkfehler dann mit `insert_steps` hinter dem Quiz-Schritt. Der
-Player-Stand (`getState().quiz`) zeigt Frage, richtige und gewählte Antwort.
-
-## Tabellen
+### Tabellen
 
 Für Vergleiche mehrerer Dinge nach denselben Merkmalen, Wertetabellen oder einen Zustand pro Durchlauf.
 Für Abläufe, Beziehungen und Aufbau sind Boxen und Pfeile besser. Höchstens eine Tabelle zur Zeit im Bild.
@@ -144,7 +277,7 @@ Lange Zellen werden umbrochen (höchstens 3 Zeilen), zu breite Tabellen schmaler
 werden leer ergänzt, überzählige Zellen, Spalten (ab der 6.) und Zeilen (ab der 9.) fallen mit Warnung weg.
 Eine Zeile darf auch als Objekt mit den Spaltennamen als Schlüssel kommen.
 
-## Drei Kniffe
+### Drei Kniffe
 
 **Ändern.** Eine sichtbare ID erneut zeigen, dann ändert sich das vorhandene Element:
 
@@ -168,66 +301,3 @@ sichtbar auf den Platz der jeweils anderen:
   ],
   "highlight": ["z1", "z5"] }
 ```
-
-## Vollständiges Beispiel
-
-```json
-{
-  "topic": "Wie ein HTTP-Request abläuft",
-  "steps": [
-    { "id": "s1", "say": "Links ist dein Browser, rechts der Server mit der Webseite.",
-      "show": [{ "type": "box", "id": "browser", "label": "Browser" },
-               { "type": "box", "id": "server", "label": "Server" }] },
-    { "id": "s2", "say": "Der Browser schickt eine Anfrage los.",
-      "show": [{ "type": "arrow", "id": "anfrage", "from": "browser", "to": "server", "label": "GET /index.html" }],
-      "highlight": ["anfrage"] },
-    { "id": "s3", "say": "Der Server sucht die Seite heraus.",
-      "show": [{ "type": "label", "id": "sucht", "text": "sucht index.html", "near": "server" }],
-      "highlight": ["server"] },
-    { "id": "s4", "say": "Und schon kommt die Antwort zurück.",
-      "hide": ["anfrage", "sucht"],
-      "show": [{ "type": "arrow", "id": "antwort", "from": "server", "to": "browser", "label": "200 OK" }],
-      "highlight": ["antwort"], "note": "200 = alles in Ordnung" }
-  ]
-}
-```
-
-## Einschieben
-
-`insertSteps("s2", [...])` (im Werkzeug: `insert_steps`) fügt Schritte hinter `s2` ein. Sie sehen das
-Bild, wie es nach `s2` ist, und dürfen dessen IDs benutzen. Im letzten eingeschobenen Schritt wieder
-ausblenden, was nur für die Antwort da war:
-
-```json
-[
-  { "id": "q1", "say": "Get heißt holen.",
-    "show": [{ "type": "label", "id": "erkl", "text": "GET = hol mir das", "near": "anfrage" }] },
-  { "id": "q2", "say": "Zurück zur Anfrage.", "hide": ["erkl"] }
-]
-```
-
-Danach holt der Player den Rest des unterbrochenen Satzes nach und macht weiter.
-
-## Was bei Fehlern passiert
-
-Nichts davon bricht die Erklärung ab, alles steht als Warnung in der Konsole:
-
-| Fehler | Folge |
-|---|---|
-| unbekannter Typ, fehlendes Pflichtfeld | Element wird übersprungen |
-| `from`, `to` oder `near` zeigt ins Leere | Element wird übersprungen |
-| `highlight` auf Unbekanntes | wird übersprungen |
-| `hide` auf Unbekanntes | gar nichts, ist kein Fehler |
-| doppelte Schritt-ID | wird umbenannt (`s2-2`) |
-| `note` zu lang | wird gekürzt |
-| unlesbare Formel | wird als Text gezeigt |
-| Tabelle ohne `columns` oder `rows` | Tabelle wird übersprungen |
-| Tabellenzeile zu kurz oder zu lang | wird leer aufgefüllt bzw. gekürzt |
-| Hervorhebung außerhalb der Tabelle | wird übersprungen |
-| unbekanntes `icon` oder `tone` | fällt weg, die Box bleibt |
-| Nachricht an unbekannte Beteiligte | Nachricht wird übersprungen |
-| Sequenz mit weniger als 2 Beteiligten | Diagramm wird übersprungen |
-| unlesbarer Term in `plot` | Kurve wird übersprungen, ohne Kurve der ganze Graph |
-| kaputtes `quiz` (z. B. `answer` fehlt) | Quiz fällt weg, der Schritt bleibt |
-| weniger als 4 Schritte | läuft trotzdem |
-| mehr als 20 Schritte | der Rest entfällt |

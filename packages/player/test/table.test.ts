@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { layoutVisual, planTable, type LayoutOptions, type Metrics } from "../src/layout.js";
 import { cleanElement, cleanScene, computeVisual, describeElement, type Step, type TableElement } from "../src/model.js";
-import { SceneSchema, strictIssues, TableSchema, toJsonSchema } from "../src/schema.js";
+import { ClassicStepsSchema, SceneSchema, strictIssues, TableSchema, toJsonSchema } from "../src/schema.js";
 
 const table = (extra: Partial<TableElement> = {}): TableElement => ({
   type: "table",
@@ -35,7 +35,7 @@ describe("Tabellen im strengen Schema", () => {
   });
 
   it("erscheint im Werkzeug-Schema mit Beschreibung", () => {
-    const json = JSON.stringify(toJsonSchema(SceneSchema));
+    const json = JSON.stringify(toJsonSchema(ClassicStepsSchema));
     expect(json).toContain('"table"');
     expect(json).toContain("highlightCells");
     expect(json).toContain("wirklich klarer");

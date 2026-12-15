@@ -40,8 +40,10 @@ try {
   assert.deepEqual(show.inputSchema.required, ["topic", "steps"]);
   assert.equal(show.inputSchema.properties.steps.minItems, 4);
   assert.equal(show.inputSchema.properties.steps.maxItems, 20);
-  const elements = show.inputSchema.properties.steps.items.properties.show.items;
-  assert.deepEqual((elements.oneOf ?? elements.anyOf).map((e) => e.properties.type.const), ["box", "arrow", "label", "formula", "code", "table", "sequence", "plot"]);
+  const shapes = show.inputSchema.properties.steps.items.properties.draw.items;
+  assert.deepEqual((shapes.oneOf ?? shapes.anyOf).map((e) => e.properties.type.const), ["rect", "circle", "ellipse", "line", "path", "polygon", "arc", "text", "math", "icon", "code", "table", "axes", "curve", "point", "spring", "group"]);
+  assert.ok(show.inputSchema.properties.steps.items.properties.animate.items.properties.do.enum.includes("along"));
+  assert.ok(JSON.stringify(tools.insert_steps.inputSchema).length < 12000, "insert_steps wiederholt das Format nicht");
   for (const t of ["report_player_state", "poll_player_commands"]) assert.deepEqual(tools[t]._meta.ui.visibility, ["app"]);
   console.log("Schema show_explanation:", JSON.stringify(show.inputSchema).length, "Zeichen");
   const none = await client.callTool({ name: "get_player_state", arguments: {} });
@@ -86,7 +88,8 @@ try {
   console.log("get_player_state in", Date.now() - t0, "ms:\n" + st.content[0].text.replace(/^/gm, "   "));
   assert.equal(st.structuredContent.state.currentStepId, "s3");
   assert.equal(st.structuredContent.state.status, "paused", "Player hält für die Frage an");
-  assert.ok(st.structuredContent.state.visible.some((v) => v.id === "anfrage"));
+  assert.ok(st.structuredContent.state.visible.some((v) => v.id === "arbeit"));
+  assert.match(st.content[0].text, /Symbol zahnrad/);
 
   const t1 = Date.now();
   const ins = await call("insert_steps", { afterStepId: "s3", steps: http.insert.steps, playerId });
@@ -95,13 +98,13 @@ try {
   console.log("Antwort läuft nach", Date.now() - t1, "ms");
   await page.waitForTimeout(700);
   if (shots) await page.screenshot({ path: join(shots, "e2e-2-antwort.png") });
-  assert.ok(entry().state.visible.some((v) => v.id === "get"));
+  assert.ok(entry().state.visible.some((v) => v.id === "get-text"));
   const visited = new Set();
   await until(() => {
     visited.add(entry().state.currentStepId);
     return entry().state.currentStepId === "s4";
   }, "weiter bei s4");
-  assert.ok(visited.has("q2") && visited.has("q3"), "alle eingeschobenen Schritte gespielt");
+  assert.ok(visited.has("q1") && visited.has("q2"), "alle eingeschobenen Schritte gespielt");
 
   // Frage über den Knopf im Player.
   await frame.getByRole("button", { name: "Frage stellen" }).click();

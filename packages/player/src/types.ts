@@ -1,4 +1,5 @@
 /** Das Szenen-Format. Ausführlich erklärt in SCHEMA.md, als Zod-Schema in schema.ts. */
+import type { Anim, Shape } from "./canvas.js";
 
 export interface Scene {
   /** Thema, wird als Titel angezeigt. */
@@ -12,7 +13,11 @@ export interface Step {
   id: string;
   /** Wird vorgelesen: 1-3 Sätze in gesprochener Sprache. */
   say: string;
-  /** Neu einzublendende (oder zu ändernde) Elemente. */
+  /** Formen auf der Zeichenfläche, die neu erscheinen oder sich ändern (gleiche id). */
+  draw?: Shape[];
+  /** Bewegungen auf der Zeichenfläche. */
+  animate?: Anim[];
+  /** Ältere Szenen: Elemente mit automatischem Layout. */
   show?: SceneElement[];
   /** IDs der Elemente, die verschwinden. */
   hide?: string[];
@@ -138,7 +143,7 @@ export interface PlayerState {
   /** Der Satz, der gerade gesprochen wird oder bei dem angehalten wurde. */
   sentence: string;
   note: string;
-  visible: { id: string; type: ElementType; text: string }[];
+  visible: { id: string; type: ElementType | Shape["type"]; text: string }[];
   highlighted: string[];
   steps: { id: string; inserted: boolean }[];
   muted: boolean;

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { EXAMPLES } from "../../player/src/examples.js";
+import { cleanScene } from "../../player/src/model.js";
 import { PlayerStore } from "../src/store.js";
 
-const scene = () => structuredClone(EXAMPLES[0]!.scene);
+const scene = () => cleanScene(structuredClone(EXAMPLES[0]!.scene)).value;
 
 describe("PlayerStore", () => {
   it("findet ohne ID nur Player derselben Sitzung", () => {

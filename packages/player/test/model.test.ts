@@ -1,17 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { BROKEN_SCENE, EXAMPLES } from "../src/examples.js";
+import { BROKEN_SCENE } from "../src/examples.js";
+import { CLASSIC_EXAMPLES } from "../src/examples-classic.js";
 import { cleanScene, cleanSteps, computeVisual, estimateMs, insertSteps, splitSentences, type Step } from "../src/model.js";
-import { InsertedStepsSchema, SceneSchema, strictIssues, StepsSchema, toJsonSchema } from "../src/schema.js";
+import { ClassicStepsSchema, InsertedStepsSchema, SceneSchema, strictIssues, StepsSchema, toJsonSchema } from "../src/schema.js";
 
 const step = (id: string, extra: Partial<Step> = {}): Step => ({ id, say: `Text ${id}.`, ...extra });
 const box = (id: string, group?: string) => ({ type: "box" as const, id, label: id, ...(group ? { group } : {}) });
 const visibleIds = (steps: Step[], i: number) => computeVisual(steps, i).elements.map((e) => e.id);
 
+const SHARED = new Set(["id", "color", "fill", "stroke", "dash", "opacity", "rotate", "scale", "pivot", "enter", "at", "sentence", "in", "textSize", "bold"]);
+
 describe("Szenen-Validator (streng)", () => {
-  it("nimmt alle Beispiel-Szenen und ihre Nachfragen an", () => {
-    for (const e of EXAMPLES) {
-      expect(strictIssues(SceneSchema, e.scene), e.key).toEqual([]);
-      expect(strictIssues(InsertedStepsSchema, e.insert.steps), e.key).toEqual([]);
+  it("nimmt die Beispiel-Szenen im alten Format mit dem alten Schema an", () => {
+    for (const e of CLASSIC_EXAMPLES) {
+      expect(strictIssues(ClassicStepsSchema, e.scene.steps), e.key).toEqual([]);
       expect(e.scene.steps.some((s) => s.id === e.insert.afterStepId)).toBe(true);
     }
   });
@@ -26,8 +28,15 @@ describe("Szenen-Validator (streng)", () => {
 
   it("lehnt unbekannte Typen, fehlende Felder und zu lange Notizen ab", () => {
     const bad = (s: object) => SceneSchema.safeParse({ topic: "T", steps: [step("a"), step("b"), step("c"), { id: "d", say: "x", ...s }] }).success;
-    expect(bad({ show: [{ type: "circle", id: "k" }] })).toBe(false);
-    expect(bad({ show: [{ type: "arrow", id: "k", from: "a" }] })).toBe(false);
+    expect(bad({ draw: [{ type: "hologramm", id: "k" }] })).toBe(false);
+    expect(bad({ draw: [{ type: "line", id: "k", from: "a" }] })).toBe(false);
+    expect(bad({ draw: [{ type: "rect", id: "k", x: 1, y: 1, w: 10 }] })).toBe(false);
+    expect(bad({ animate: [{ do: "zaubern", target: "k" }] })).toBe(false);
+    expect(bad({ draw: [{ type: "rect", id: "k", x: 1, y: 1, w: 10, h: 10 }], animate: [{ do: "move", target: "k", to: [5, 5] }] })).toBe(true);
+    expect(InsertedStepsSchema.safeParse([]).success).toBe(false);
+    const classic = (s: object) => ClassicStepsSchema.safeParse([step("a"), step("b"), step("c"), { id: "d", say: "x", ...s }]).success;
+    expect(classic({ show: [{ type: "circle", id: "k" }] })).toBe(false);
+    expect(classic({ show: [{ type: "arrow", id: "k", from: "a" }] })).toBe(false);
     expect(bad({ note: "x".repeat(61) })).toBe(false);
     expect(bad({ note: "x".repeat(60) })).toBe(true);
   });
@@ -43,7 +52,8 @@ describe("Szenen-Validator (streng)", () => {
       const n = node as Record<string, unknown>;
       if (n.properties) {
         for (const [k, v] of Object.entries(n.properties as Record<string, Record<string, unknown>>)) {
-          if (!v.description && v.const === undefined) missing.push(`${path}.${k}`);
+          // Was alle Formen kennen, erklärt die Beschreibung von ShapeSchema einmal für alle.
+          if (!v.description && v.const === undefined && !SHARED.has(k)) missing.push(`${path}.${k}`);
           walk(v, `${path}.${k}`);
         }
       }
@@ -54,13 +64,15 @@ describe("Szenen-Validator (streng)", () => {
     };
     walk(json, "steps");
     expect(missing).toEqual([]);
+    const text = JSON.stringify(json);
+    for (const k of SHARED) if (k !== "id" && k !== "bold") expect(text, k).toMatch(new RegExp(`\\b${k}( \\(|:)`));
     expect(JSON.stringify(json)).not.toContain("$ref");
   });
 });
 
 describe("cleanScene (nachsichtig)", () => {
-  it("lässt gültige Szenen unverändert", () => {
-    for (const e of EXAMPLES) {
+  it("lässt gültige Szenen im alten Format unverändert", () => {
+    for (const e of CLASSIC_EXAMPLES) {
       const r = cleanScene(e.scene);
       expect(r.warnings).toEqual([]);
       expect(r.value).toEqual(e.scene);

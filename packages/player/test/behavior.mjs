@@ -4,6 +4,7 @@
  *   node test/behavior.mjs      (vorher: npm run build)
  */
 import assert from "node:assert/strict";
+import { EXAMPLES } from "../dist/examples.js";
 import { launch, serveDemo, watchdog } from "../../server/test/browser.mjs";
 
 watchdog(240);
@@ -145,6 +146,68 @@ try {
     await until(page, () => window.player.getState().currentStepId === "s3");
     assert.match(await page.getByRole("status").first().innerText(), /stumm/);
     assert.deepEqual(log.errors, []);
+    await page.close();
+  }
+  {
+    // Zeichenfläche: Bewegungen laufen mit dem Satz, halten bei Pause an, Rückfragen bauen auf dem Bild auf.
+    // Ohne Sprachausgabe, damit der Zeitplan überall gleich ist.
+    const { page, log } = await open("delete window.speechSynthesis; Object.defineProperty(window,'SpeechSynthesisUtterance',{value:undefined})");
+    const http = EXAMPLES.find((e) => e.key === "http");
+    const shape = (id) => page.evaluate((x) => {
+      const g = window.player.element.shadowRoot.querySelector(`[data-ui=canvas] [data-id="${x}"]`);
+      if (!g) return null;
+      const r = g.getBoundingClientRect();
+      return { x: Math.round(r.x), y: Math.round(r.y), text: g.textContent };
+    }, id);
+    await page.evaluate((s) => void window.player.playScene(s), http.scene);
+    await page.getByRole("button", { name: "Erklärung starten" }).first().click();
+    const canvasShown = await page.evaluate(() => {
+      const r = window.player.element.shadowRoot;
+      return !r.querySelector("[data-ui=canvas]").hasAttribute("hidden") && r.querySelector("[data-ui=svg]").hasAttribute("hidden");
+    });
+    assert.ok(canvasShown, "Zeichenfläche statt altem Bild");
+    await until(page, () => /wandert/.test(window.player.getState().sentence ?? ""));
+    await page.waitForTimeout(700);
+    const a = await shape("anfrage");
+    await page.keyboard.press("Space");
+    assert.equal((await state(page)).status, "paused");
+    const b = await shape("anfrage");
+    await page.waitForTimeout(700);
+    const c = await shape("anfrage");
+    assert.deepEqual(c, b, "Pause hält die Bewegung an");
+    await page.keyboard.press("Space");
+    await page.waitForTimeout(500);
+    const d = await shape("anfrage");
+    assert.ok(d.x > c.x && c.x >= a.x, `das Paket fährt nach rechts weiter (${a.x}, ${c.x}, ${d.x})`);
+
+    // Rückfrage mitten in s2: die Antwort zeichnet in das bestehende Bild und räumt danach auf.
+    await page.evaluate((i) => window.player.insertSteps(i.afterStepId, i.steps), http.insert);
+    await until(page, () => window.player.getState().currentStepId === "q1");
+    assert.ok((await state(page)).visible.some((v) => v.id === "get-text"));
+    assert.ok((await state(page)).visible.some((v) => v.id === "browser"), "das Bild von vorher bleibt");
+    assert.ok(await shape("get-text"));
+    await until(page, () => window.player.getState().currentStepId === "s3");
+    await page.waitForTimeout(700);
+    assert.equal(await shape("get-text"), null, "die Antwort ist wieder weg");
+    const gear = await page.evaluate(() => window.player.element.shadowRoot.querySelector('[data-ui=canvas] [data-id="arbeit"]').getAttribute("transform"));
+    await page.waitForTimeout(300);
+    const gear2 = await page.evaluate(() => window.player.element.shadowRoot.querySelector('[data-ui=canvas] [data-id="arbeit"]').getAttribute("transform"));
+    assert.notEqual(gear, gear2, "das Zahnrad dreht sich");
+
+    await until(page, () => window.player.getState().status === "ended");
+    assert.match((await shape("dauer")).text, /Dauer: 85 ms/);
+    assert.equal(await shape("anfrage"), null);
+
+    // Zurückspringen zeigt den fertigen Zustand des Schritts, ohne alte Reste.
+    await page.evaluate(() => window.player.seekTo("s2"));
+    await page.waitForTimeout(400);
+    assert.equal(await shape("dauer"), null);
+    assert.equal(await shape("seite"), null);
+    const end = await shape("anfrage");
+    const server = await shape("server");
+    assert.ok(Math.abs(end.x - server.x) < 120, "Paket steht am Ende von s2 beim Server");
+    assert.deepEqual(log.errors, []);
+    assert.deepEqual(log.warnings.filter((w) => w.includes("Schritt")), []);
     await page.close();
   }
   console.log("Player-Verhalten: alles bestanden.");

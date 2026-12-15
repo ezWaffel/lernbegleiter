@@ -6,6 +6,8 @@
 import { layoutVisual, findRows, isBlock, type Direction, type Layout, type LayoutOptions, type Panel } from "./layout.js";
 import { cleanScene, computeVisual, countWords, describeElement, estimateMs, insertSteps as insertInto, splitSentences } from "./model.js";
 import { Renderer } from "./renderer.js";
+import { canvasExtent, describeShape, planCanvas, type CanvasFrame } from "./canvas.js";
+import { CanvasRenderer } from "./canvas-renderer.js";
 import { clampVolume, WebSpeech, type SpeechDriver, type Utterance } from "./speech.js";
 
 /** Eine Stimme zur Auswahl. Die erste ist die Vorgabe und der Rückfall, wenn eine andere ausfällt. */
@@ -90,6 +92,11 @@ export class ExplanationPlayer {
   readonly #fallbackShown = new Set<string>();
   readonly #root: HTMLElement;
   readonly #renderer: Renderer;
+  readonly #canvas: CanvasRenderer;
+  /** Zeichenfläche je Schritt (leer bei Schritten im alten Format). */
+  #frames: CanvasFrame[] = [];
+  /** Welcher Schritt gerade auf der Zeichenfläche steht, und ob er abgespielt (statt nur gezeigt) wurde. */
+  #canvasShown: { id: string; index: number; played: boolean } | null = null;
   readonly #ui: Record<string, HTMLElement>;
   readonly #observer: ResizeObserver;
   readonly #cleanup: (() => void)[] = [];
@@ -154,6 +161,7 @@ export class ExplanationPlayer {
       <div class="head"><h2 class="topic" data-ui="topic"></h2><span class="count" data-ui="count"></span></div>
       <div class="stage" data-ui="stage">
         <svg data-ui="svg" role="img" aria-label="Noch nichts im Bild"></svg>
+        <svg data-ui="canvas" role="img" aria-label="Noch nichts im Bild" hidden></svg>
         <div class="note" data-ui="note"></div>
         <div class="cover" data-ui="cover"></div>
         <div class="measure" data-ui="measure" aria-hidden="true"></div>
@@ -201,6 +209,7 @@ export class ExplanationPlayer {
     this.#root = root;
     this.#ui = Object.fromEntries([...root.querySelectorAll<HTMLElement>("[data-ui]")].map((el) => [el.dataset.ui!, el]));
     this.#renderer = new Renderer(this.#ui.svg as unknown as SVGSVGElement, this.#ui.measure!);
+    this.#canvas = new CanvasRenderer(this.#ui.canvas as unknown as SVGSVGElement);
 
     this.#wire();
     this.setTheme(options.theme ?? "auto");
@@ -228,6 +237,9 @@ export class ExplanationPlayer {
     const { value, warnings } = cleanScene(scene);
     this.#halt();
     this.#renderer.clear();
+    this.#canvas.clear();
+    this.#canvasShown = null;
+    this.#frames = [];
     this.#plan = null;
     this.#warned.clear();
     this.#topic = value.topic;
@@ -311,6 +323,7 @@ export class ExplanationPlayer {
   pause(): void {
     if (this.#status !== "playing") return;
     this.#halt();
+    this.#canvas.pause();
     this.#status = "paused";
     this.#paint();
   }
@@ -334,6 +347,12 @@ export class ExplanationPlayer {
       this.#waiting = false;
       this.#closeAsk();
       this.#status = "playing";
+      const shown = this.#canvasShown;
+      if (shown && shown.index === this.#index && !shown.played && this.#sentence === 0 && !this.#tailOf) {
+        // Nur angezeigt, nicht abgespielt (z. B. nach Vor/Zurück in der Pause): jetzt von vorn mit Bewegung.
+        this.#draw(true);
+      }
+      this.#canvas.resume();
       void this.#speakFrom(this.#sentence);
       this.#paint();
     }
@@ -365,6 +384,7 @@ export class ExplanationPlayer {
   getState(): PlayerState {
     const step = this.#steps[this.#index];
     const visual = step && this.#status !== "ready" ? computeVisual(this.#steps, this.#index) : { elements: [], highlight: [], note: "" };
+    const frame = step && this.#status !== "ready" && this.#isCanvas(this.#index) ? this.#frames[this.#index] : undefined;
     return {
       status: this.#status,
       topic: this.#topic,
@@ -374,8 +394,10 @@ export class ExplanationPlayer {
       say: step?.say ?? "",
       sentence: this.#sentences[Math.min(this.#sentence, this.#sentences.length - 1)] ?? "",
       note: visual.note,
-      visible: visual.elements.map((e) => ({ id: e.id, type: e.type, text: describeElement(e) })),
-      highlighted: visual.highlight,
+      visible: frame
+        ? frame.end.map((s) => ({ id: s.id, type: s.type, text: describeShape(s) }))
+        : visual.elements.map((e) => ({ id: e.id, type: e.type, text: describeElement(e) })),
+      highlighted: frame ? frame.highlight : visual.highlight,
       steps: this.#steps.map((s) => ({ id: s.id, inserted: Boolean(s.inserted) })),
       muted: this.#muted,
       volume: this.#volume,
@@ -434,6 +456,7 @@ export class ExplanationPlayer {
   setRate(rate: Rate): void {
     if (!RATES.includes(rate) || rate === this.#rate) return;
     this.#rate = rate;
+    this.#canvas.setRate(rate);
     this.#restartSentence();
     this.#paint();
   }
@@ -442,6 +465,7 @@ export class ExplanationPlayer {
     this.#theme = theme;
     const dark = theme === "dark" || (theme === "auto" && typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches);
     this.#root.dataset.theme = dark ? "dark" : "light";
+    this.#canvas.setDark(dark);
   }
 
   /**
@@ -463,6 +487,7 @@ export class ExplanationPlayer {
     if (this.#speech !== this.#defaultSpeech) this.#speech.dispose?.();
     this.#defaultSpeech.dispose?.();
     this.#renderer.clear();
+    this.#canvas.destroy();
     this.element.remove();
   }
 
@@ -514,6 +539,7 @@ export class ExplanationPlayer {
     }
     for (let i = from; i < list.length; i++) {
       this.#sentence = i;
+      if (!this.#tailOf) this.#canvas.cue(i + 1);
       this.#caption();
       this.#emit();
       const text = list[i]!;
@@ -528,6 +554,7 @@ export class ExplanationPlayer {
         if (result === "cancelled") {
           // Etwas anderes auf dem Gerät hat die Stimme übernommen: anhalten statt davonlaufen.
           this.#status = "paused";
+          this.#canvas.pause();
           this.#paint();
           return;
         }
@@ -545,6 +572,16 @@ export class ExplanationPlayer {
       }
     }
     this.#sentence = list.length;
+    // Bewegungen, die noch laufen, zu Ende spielen lassen (Schleifen laufen einfach weiter).
+    const shown = this.#canvasShown;
+    if (shown && shown.index === this.#index && !this.#tailOf) {
+      this.#canvas.cueAll();
+      const left = this.#canvas.remaining();
+      if (left > 0.05) {
+        await this.#sleep(Math.min(left * 1000, 15000));
+        if (run !== this.#run) return;
+      }
+    }
     await this.#sleep(180);
     if (run !== this.#run) return;
     const step = this.#steps[this.#index]!;
@@ -796,18 +833,36 @@ export class ExplanationPlayer {
       const width = Math.round(this.#ui.stage!.clientWidth);
       if (!width) return;
       const steps = this.#steps;
-      const visuals = steps.map((_, i) => computeVisual(steps, i, (m) => this.#warn(m)));
+      const frames = planCanvas(steps, (m) => this.#warn(m));
+      this.#frames = frames;
+      const visuals = steps.map((_, i) => computeVisual(steps, i, this.#isCanvas(i) ? () => {} : (m) => this.#warn(m)));
       const narrow = width < NARROW;
       const rows = findRows(steps);
       const room = width - 2 * STAGE_PAD;
       const maxH = narrow ? 600 : 460;
+      const classic = steps.map((_, i) => !this.#isCanvas(i));
+      // Zeichenfläche: ein fester Ausschnitt für alle Schritte, damit nichts springt.
+      let canvasHeight = 0;
+      if (classic.some((c) => !c)) {
+        const extent = canvasExtent(frames.filter((_, i) => !classic[i]));
+        this.#canvas.setView(extent);
+        canvasHeight = Math.min(narrow ? 520 : 580, ((width - 16) * extent.h) / extent.w);
+      }
+      if (!classic.some(Boolean)) {
+        const height = Math.round(Math.max(narrow ? 200 : 240, canvasHeight + NOTE_SPACE - 12));
+        this.#plan = { width, height, options: { direction: "RIGHT", panel: "below", narrow, rows }, layouts: [], visuals, scales: [] };
+        this.#ui.stage!.style.height = `${height}px`;
+        this.#reserveCaption(width);
+        if (draw) this.#draw(animate, false);
+        return;
+      }
 
       const tries: { options: LayoutOptions; layouts: Layout[]; fit: number; min: number }[] = [];
       const attempt = async (direction: Direction, panel: Panel) => {
         const options: LayoutOptions = { direction, panel, narrow, rows };
         const layouts: Layout[] = [];
-        for (const v of visuals) layouts.push(await layoutVisual(v, options, this.#renderer.metrics));
-        const fits = layouts.map((l) => Math.min(1, room / Math.max(1, l.width), maxH / Math.max(1, l.height)));
+        for (const [i, v] of visuals.entries()) layouts.push(classic[i] ? await layoutVisual(v, options, this.#renderer.metrics) : { width: 1, height: 1 } as Layout);
+        const fits = layouts.filter((_, i) => classic[i]).map((l) => Math.min(1, room / Math.max(1, l.width), maxH / Math.max(1, l.height)));
         tries.push({ options, layouts, min: Math.min(...fits), fit: fits.reduce((a, b) => a + b, 0) / fits.length });
       };
       await attempt("RIGHT", "below");
@@ -822,23 +877,40 @@ export class ExplanationPlayer {
       const best = tries.reduce((a, b) => (b.min > a.min * 1.06 ? b : a));
 
       const fits = best.layouts.map((l) => Math.min(1.12, room / Math.max(1, l.width), maxH / Math.max(1, l.height)));
-      const min = Math.min(...fits);
+      const min = Math.min(...fits.filter((_, i) => classic[i]));
       // Ein gemeinsamer Maßstab, solange er gut lesbar ist. Sonst darf jeder Schritt seinen eigenen haben.
       const scales = fits.map((f) => (min >= 0.8 ? min : f));
-      const tallest = Math.max(...best.layouts.map((l, i) => l.height * scales[i]!));
-      const height = Math.round(Math.max(narrow ? 230 : 260, tallest + STAGE_PAD * 2 + NOTE_SPACE - 8));
+      const tallest = Math.max(...best.layouts.map((l, i) => (classic[i] ? l.height * scales[i]! : 0)));
+      const height = Math.round(Math.max(narrow ? 230 : 260, tallest + STAGE_PAD * 2 + NOTE_SPACE - 8, canvasHeight + NOTE_SPACE - 12));
       this.#plan = { width, height, options: best.options, layouts: best.layouts, visuals, scales };
       this.#ui.stage!.style.height = `${height}px`;
       this.#reserveCaption(width);
-      if (draw) this.#draw(animate);
+      if (draw) this.#draw(animate, false);
     });
     this.#planning = job.catch((error) => console.warn("[Lernbegleiter] Planung fehlgeschlagen:", error));
     return this.#planning;
   }
 
-  #draw(animate: boolean): void {
+  /** Ist dieser Schritt einer auf der Zeichenfläche (draw/animate) statt im alten Format? */
+  #isCanvas(index: number): boolean {
+    const f = this.#frames[index];
+    return Boolean(f && (f.start.length || f.end.length));
+  }
+
+  /** Zeichnet den aktuellen Schritt. `fresh`: neu beginnen, auch wenn er schon zu sehen ist. */
+  #draw(animate: boolean, fresh = true): void {
     const plan = this.#plan;
     if (!plan || this.#status === "ready" || this.#status === "empty") return;
+    if (this.#isCanvas(this.#index)) {
+      this.#drawCanvas(plan.height, fresh);
+      return;
+    }
+    if (this.#canvasShown || !this.#ui.canvas!.hasAttribute("hidden")) {
+      this.#canvas.clear();
+      this.#canvasShown = null;
+      this.#ui.canvas!.toggleAttribute("hidden", true);
+      this.#ui.svg!.toggleAttribute("hidden", false);
+    }
     const visual = plan.visuals[this.#index];
     const layout = plan.layouts[this.#index];
     if (!visual || !layout) return;
@@ -847,6 +919,29 @@ export class ExplanationPlayer {
     const s = this.#ui.svg as unknown as SVGSVGElement;
     s.style.height = `${plan.height - NOTE_SPACE + 12}px`;
     s.setAttribute("aria-label", visual.elements.length ? `Im Bild: ${visual.elements.map(describeElement).join("; ")}` : "Noch nichts im Bild");
+  }
+
+  #drawCanvas(height: number, fresh: boolean): void {
+    const step = this.#steps[this.#index]!;
+    const frame = this.#frames[this.#index]!;
+    const svgEl = this.#ui.canvas as unknown as SVGSVGElement;
+    if (!this.#ui.svg!.hasAttribute("hidden")) {
+      this.#renderer.clear();
+      this.#ui.svg!.toggleAttribute("hidden", true);
+    }
+    this.#ui.canvas!.toggleAttribute("hidden", false);
+    svgEl.style.height = `${height - NOTE_SPACE + 12}px`;
+    const shown = this.#canvasShown;
+    if (!fresh && shown && shown.id === step.id && shown.index === this.#index) return;
+    // Läuft die Erklärung, wird abgespielt; sonst steht sofort das fertige Bild da.
+    const play = this.#status === "playing";
+    this.#canvas.setRate(this.#rate);
+    this.#canvas.show(frame, play);
+    if (play) this.#canvas.cue(this.#sentence + 1);
+    else this.#canvas.pause();
+    this.#canvasShown = { id: step.id, index: this.#index, played: play };
+    const names = frame.end.filter((s) => s.type !== "group" && !(s.type === "axes" && s.hidden)).map(describeShape);
+    svgEl.setAttribute("aria-label", names.length ? `Im Bild: ${names.slice(0, 40).join("; ")}` : "Noch nichts im Bild");
   }
 
   /** Platz für den längsten Text freihalten, damit die Knöpfe nicht hüpfen. */

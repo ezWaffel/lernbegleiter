@@ -14,6 +14,11 @@ Es gibt ihn auf drei Wegen:
 - **Als MCP App direkt im Claude-Chat.** Dort ist nur die Systemstimme möglich, weil die Sandbox des Chats
   die anderen Stimmen sperrt.
 
+Erklärt wird auf einer freien Zeichenfläche: Claude zeichnet Formen, Symbole, Formeln, Code,
+Koordinatensysteme und Kurven an Koordinaten und lässt sie sich bewegen, genau zum gesprochenen Satz.
+Pakete wandern über Leitungen, Zahlen tauschen beim Sortieren die Plätze, Parabeln verformen sich, Pendel
+schwingen. So passt das Bild zu jedem Fach: Informatik, Mathe, Naturwissenschaften, Netzwerke und Systeme.
+
 Claude schreibt das Skript selbst. Der Server nimmt nur JSON an: kein API-Key, keine Datenbank, keine
 Kosten. Mit der Systemstimme (Vorgabe) macht der Player keine einzige Netzwerkanfrage. Wer will, wählt
 Thorsten (kostenlos, lädt einmalig ein Modell) oder ElevenLabs (mit dem eigenen, kostenpflichtigen Konto).
@@ -311,6 +316,12 @@ trotzdem an (`_meta.ui.csp`), damit es klappt, sobald ein Host es erlaubt.
 - **Thorsten im Detail.** vits-web würde für jeden Satz das 63-MB-Modell neu einlesen und im Origin Private
   File System speichern. Der Player lenkt diesen Speicher auf IndexedDB um und hält das Modell nach dem
   ersten Satz im Speicher. Die nächsten Sätze rechnet er schon, während der aktuelle läuft.
+- **Freie Zeichenfläche statt Layout-Automatik.** Claude plant das Bild selbst auf 960 × 540 Punkten. Der
+  Player prüft jede Szene (ragt etwas hinaus, überdecken sich Texte, zeigt eine Bewegung ins Leere) und
+  meldet das an Claude zurück. Ältere Szenen im Boxen-und-Pfeile-Format spielt er weiter ab.
+- **Bewegungen mit GSAP, ein Zustand.** Jede Bewegung ändert nur Werte einer Form, ein einziger Durchgang
+  zeichnet daraus das SVG. Darum folgen Linien ihren Formen, Punkte ihren Kurven, und Schleifen laufen über
+  Schrittwechsel weiter.
 - **Formeln als MathML.** KaTeX braucht sonst Schriftdateien, die Claudes Sandbox sperrt.
 - **Pause ist satzgenau.** Beim Weiterspielen beginnt der angehaltene Satz von vorn, das klappt in allen Browsern.
 - **Links nach rechts ist der Normalfall.** Würde es in einem schmalen Fenster unlesbar klein, läuft der Graph nach unten.
