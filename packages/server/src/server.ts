@@ -2,8 +2,8 @@ import { readFile } from "node:fs/promises";
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { cleanScene, describeElement, computeVisual, type PlayerState } from "@lernbegleiter/player/model";
-import { InsertedStepsSchema, StepsSchema, strictIssues, toJsonSchema, TopicSchema } from "@lernbegleiter/player/schema";
+import { cleanScene, reviewSteps, visibleAfter, type PlayerState } from "@lernbegleiter/player/model";
+import { InsertedStepsBriefSchema, InsertedStepsSchema, StepsSchema, strictIssues, toJsonSchema, TopicSchema } from "@lernbegleiter/player/schema";
 import * as z from "zod";
 import type { PlayerEntry, PlayerStore } from "./store.js";
 
@@ -92,21 +92,20 @@ export function createLernbegleiterServer(store: PlayerStore, session: string, o
     {
       title: "Erklärung zeigen",
       description:
-        "Zeigt eine visuelle, gesprochene Erklärung im Chat. Zerlege das Thema in aufeinander aufbauende Schritte. Pro Schritt ein Gedanke. " +
-        "Baue das Bild über die Schritte hinweg auf, statt alles auf einmal zu zeigen. Blende Dinge wieder aus, die nicht mehr gebraucht werden.\n\n" +
-        "Benutze dies, wenn der Nutzer etwas erklärt haben möchte, das sich zeigen lässt: Abläufe, Zusammenhänge, Algorithmen, Formeln, Code. " +
-        "Du schreibst das komplette Skript, der Player zeichnet und spricht. Meist sind 6-12 Schritte richtig.\n\n" +
-        "Regeln für ein gutes Skript:\n" +
-        "- Beginne bei dem, was der Nutzer schon kennt, und führe Fachwörter erst ein, wenn man sieht, was sie bezeichnen.\n" +
-        "- say und Bild gehören zusammen: Zeige oder hebe in jedem Schritt genau das hervor, wovon say spricht.\n" +
-        "- Höchstens etwa 6-8 Boxen gleichzeitig, Beschriftungen kurz.\n" +
-        "- Eine Tabelle (table) nur für echte Vergleiche nach denselben Merkmalen, Wertetabellen oder Werte pro Durchlauf, nicht für Abläufe. Zeile für Zeile aufbauen und hervorheben, wovon say spricht.\n" +
-        "- Symbole (icon) machen Boxen erkennbar; Farbtöne (tone) nur, wenn gut/schlecht/Vorsicht die Aussage ist.\n" +
-        "- Ein Sequenzdiagramm (sequence) für Protokolle und Nachrichtenfolgen (HTTP, Handshake, Login); es wächst mit gleicher id um je eine Nachricht.\n" +
-        "- Ein Funktionsgraph (plot) für Funktionen und Zusammenhänge; den Term im say-Text in Worten sagen.\n" +
+        "Zeigt eine visuelle, gesprochene Erklärung im Chat: du zeichnest auf eine Zeichenfläche (960 × 540, y nach unten) und bewegst, was du gezeichnet hast, " +
+        "während der Player spricht. Zerlege das Thema in aufeinander aufbauende Schritte, pro Schritt ein Gedanke.\n\n" +
+        "Benutze dies, wenn der Nutzer etwas erklärt haben möchte, das sich zeigen lässt: Abläufe, Algorithmen, Netzwerke, Formeln, Physik, Chemie, Biologie, Funktionen. " +
+        "Du schreibst das komplette Skript, der Player zeichnet, bewegt und spricht. Meist sind 6-12 Schritte richtig.\n\n" +
+        "So wird es gut:\n" +
+        "- Zeichne, was man sich vorstellen soll: Dinge als Formen und Symbole, Beziehungen als Linien und Pfeile, Größen als Balken, Funktionen in Koordinatensystemen.\n" +
+        "- Zeige Vorgänge als Bewegung (animate): Pakete wandern an Leitungen entlang (along), Werte tauschen die Plätze (swap), Zähler zählen (count), " +
+        "Kurven verformen sich (change params), Pendel und Räder laufen in Schleife (loop), Fehler wackeln (shake). Bewegung ist der Kern, nicht Dekoration.\n" +
+        "- Timing: Formen und Bewegungen mit sentence an den Satz von say binden, von dem sie handeln.\n" +
+        "- Plane das Bild: Raster im Kopf, 20 Punkte Rand, Texte nicht übereinander, Platz für das, was später kommt. Überschrift oben (y etwa 40), Inhalt darunter.\n" +
+        "- Gleiche Sache, gleiche id und gleiche Farbe über alle Schritte. Bewegte Dinge bleiben, wo sie hinbewegt wurden.\n" +
+        "- Räum auf: hide für Erledigtes. Höchstens etwa 25 Formen gleichzeitig.\n" +
+        "- highlight lenkt den Blick auf das, wovon say gerade spricht.\n" +
         "- Optional ein Quiz (quiz) im letzten Schritt. Beginnt eine Nachricht des Nutzers mit \"Quiz:\", hat er falsch geantwortet: erkläre den Denkfehler mit insert_steps hinter dem Quiz-Schritt.\n" +
-        "- Gleiche Sache, gleiche id über alle Schritte. Verweise nur auf Elemente, die im Bild sind.\n" +
-        "- Die Richtung wechselt: alten Pfeil mit hide ausblenden, neuen mit eigener id zeigen.\n" +
         "- Für ein neues Thema ein neuer Aufruf; für Rückfragen zum laufenden Thema stattdessen insert_steps.\n" +
         "- Nach dem Aufruf im Chat höchstens ein kurzer Satz, der Player erklärt selbst.",
       inputSchema: { topic: lenient(TopicSchema), steps: lenient(StepsSchema) },
@@ -118,7 +117,7 @@ export function createLernbegleiterServer(store: PlayerStore, session: string, o
       if (!scene.steps.length) {
         return fail(`Daraus lässt sich keine Erklärung abspielen. Bitte korrigieren und erneut aufrufen:\n${limit([...strictIssues(StepsSchema, args.steps), ...warnings]).join("\n")}`);
       }
-      scene.steps.forEach((_, i) => computeVisual(scene.steps, i, (w) => warnings.includes(w) || warnings.push(w)));
+      reviewSteps(scene.steps, (w) => warnings.includes(w) || warnings.push(w));
       const entry = store.create(scene, session);
       return text(
         [
@@ -148,7 +147,7 @@ export function createLernbegleiterServer(store: PlayerStore, session: string, o
         afterStepId: z
           .string()
           .describe('ID des Schritts, hinter dem eingeschoben wird. Normalerweise der aktuelle Schritt aus get_player_state, z. B. "s3".'),
-        steps: lenient(InsertedStepsSchema),
+        steps: lenient(InsertedStepsBriefSchema),
         playerId: playerIdField,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -165,11 +164,9 @@ export function createLernbegleiterServer(store: PlayerStore, session: string, o
         return fail(`Daraus lässt sich nichts einschieben:\n${limit([...strictIssues(InsertedStepsSchema, steps), ...r.warnings]).join("\n")}`);
       }
       const warnings = [...r.warnings];
-      r.steps.forEach((s, i) => {
-        if (r.insertedIds.includes(s.id)) computeVisual(r.steps, i, (w) => warnings.includes(w) || warnings.push(w));
-      });
+      reviewSteps(r.steps, (w) => warnings.includes(w) || warnings.push(w), new Set(r.insertedIds));
       const last = r.steps.findIndex((s) => s.id === r.insertedIds.at(-1));
-      const visible = computeVisual(r.steps, last).elements.map((e) => `${e.id} (${describeElement(e)})`);
+      const visible = visibleAfter(r.steps, last).map((e) => `${e.id} (${e.text})`);
       return text(
         [
           `Eingeschoben nach ${r.afterId}: ${r.insertedIds.join(", ")}. Der Player spielt sie jetzt und macht danach an der alten Stelle weiter.`,

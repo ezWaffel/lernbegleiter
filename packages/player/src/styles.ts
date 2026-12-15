@@ -28,6 +28,16 @@ export const CSS = /* css */ `
 
 .stage { position: relative; background: var(--stage); border-radius: 10px; overflow: hidden; height: 300px; }
 .stage > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.stage > svg.cv { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+.cv .cv-halo { paint-order: stroke; stroke-linejoin: round; }
+.cv .cv-mono text { font-family: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace; }
+/* Hervorgehoben: die Form leuchtet, ihre Schrift bleibt scharf. */
+.cv .hl:not(.cv-plain) > .fx > g > :not(.cv-halo):not(.cv-in) { filter: drop-shadow(0 0 3px var(--hl-line)) drop-shadow(0 0 9px var(--hl-line)); }
+.cv .cv-marker { fill: var(--hl-fill); stroke: var(--hl-line); stroke-width: 1.5; opacity: 0; transition: opacity 0.3s; }
+.cv .hl .cv-marker { opacity: 1; }
+.cv .hl.cv-plain .cv-halo { stroke: var(--hl-fill); }
+.cv foreignObject { overflow: visible; }
+.cv .cv-formula { height: 100%; padding: 0; line-height: 1.2; }
 .note { position: absolute; left: 12px; right: 12px; bottom: 9px; text-align: center; font-size: 14px; line-height: 20px; color: var(--muted); font-weight: 550; opacity: 0; transition: opacity 0.25s; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .note.on { opacity: 1; }
 .cover { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: var(--stage); padding: 16px; text-align: center; color: var(--muted); }

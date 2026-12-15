@@ -68,7 +68,7 @@ export class SvgMetrics implements Metrics {
  * KaTeX als MathML: braucht keine Schriftdateien. In Claudes Sandbox sind data:-Schriften
  * gesperrt, und der Player soll nichts nachladen.
  */
-function formulaNode(latex: string): HTMLElement {
+export function formulaNode(latex: string): HTMLElement {
   const div = document.createElement("div");
   div.className = "formula";
   try {

@@ -4,9 +4,11 @@
  */
 import { ICON_SHAPES } from "./icons.js";
 import { expressionError } from "./mathexpr.js";
+import { cleanCanvasStep, describeShape, lintCanvas, planCanvas } from "./canvas.js";
 import type { ArrowElement, BoxElement, ElementType, LabelElement, PlotElement, Quiz, Scene, SceneElement, SequenceElement, Step, TableElement, Tone, Visual } from "./types.js";
 
 export type * from "./types.js";
+export * from "./canvas.js";
 
 export const ELEMENT_TYPES: readonly ElementType[] = ["box", "arrow", "label", "formula", "code", "table", "sequence", "plot"];
 export type IconName = keyof typeof ICON_SHAPES;
@@ -413,10 +415,11 @@ export function cleanSteps(raw: unknown, usedIds: Iterable<string> = []): Cleane
       warn(`${where}: "show" ist keine Liste, ignoriert.`);
     }
     const show = showList.map((e) => cleanElement(e, where, warn)).filter((e): e is SceneElement => e !== null);
+    const canvas = cleanCanvasStep(s, where, warn);
     const say = str(s.say);
     const hide = ids(s.hide);
     const highlight = ids(s.highlight);
-    if (!say && show.length === 0 && hide.length === 0 && highlight.length === 0 && !s.quiz) {
+    if (!say && show.length === 0 && canvas.draw.length === 0 && canvas.animate.length === 0 && hide.length === 0 && highlight.length === 0 && !s.quiz) {
       warn(`${where}: leer, übersprungen.`);
       return;
     }
@@ -425,6 +428,8 @@ export function cleanSteps(raw: unknown, usedIds: Iterable<string> = []): Cleane
     const id = freshId(wanted, used);
     if (id !== wanted) warn(`${where}: id "${wanted}" gibt es schon, heißt jetzt "${id}".`);
     const step: Step = { id, say };
+    if (canvas.draw.length) step.draw = canvas.draw;
+    if (canvas.animate.length) step.animate = canvas.animate;
     if (show.length) step.show = show;
     if (hide.length) step.hide = hide;
     if (highlight.length) step.highlight = highlight;
@@ -598,6 +603,37 @@ export function describeElement(e: SceneElement): string {
       return `Graph von ${e.curves.map((c) => (c.label ? `${c.label}: ${c.fn}` : c.fn)).join(" und ")} für x von ${e.x[0]} bis ${e.x[1]}${pts.length ? `; Punkte: ${pts.join(", ")}` : ""}`;
     }
   }
+}
+
+/** Ist dieser Schritt einer auf der Zeichenfläche (draw/animate) statt im alten Format? */
+const onCanvas = (f: { start: unknown[]; end: unknown[] } | undefined) => Boolean(f && (f.start.length || f.end.length));
+
+/**
+ * Prüft alle Schritte, egal in welchem Format: Verweise, Überlappungen, Ränder. `only`: nur Hinweise
+ * zu diesen Schritten (etwa den gerade eingeschobenen).
+ */
+export function reviewSteps(steps: readonly Step[], warn: (m: string) => void, only?: ReadonlySet<string>): void {
+  const relevant = (m: string) => !only || [...only].some((id) => m.includes(`Schritt "${id}"`));
+  const frames = planCanvas(steps, (m) => relevant(m) && warn(m));
+  const seen = new Set<string>();
+  steps.forEach((s, i) => {
+    if (only && !only.has(s.id)) return;
+    // Was über mehrere Schritte stehen bleibt, nur beim ersten Mal melden.
+    if (onCanvas(frames[i])) lintCanvas(frames[i]!.end, `Schritt "${s.id}"`, (m) => {
+      const key = m.replace(/^Schritt "[^"]*": /, "");
+      if (seen.has(key)) return;
+      seen.add(key);
+      warn(m);
+    });
+    else computeVisual(steps, i, warn);
+  });
+}
+
+/** Was nach Schritt `index` im Bild ist, als kurze Beschreibungen (für Claude). */
+export function visibleAfter(steps: readonly Step[], index: number): { id: string; type: string; text: string }[] {
+  const frame = planCanvas(steps)[index];
+  if (onCanvas(frame)) return frame!.end.filter((s) => s.type !== "group").map((s) => ({ id: s.id, type: s.type, text: describeShape(s) }));
+  return computeVisual(steps, index).elements.map((e) => ({ id: e.id, type: e.type, text: describeElement(e) }));
 }
 
 const ABBREVIATION = /(?:^|[\s(])(?:[a-zäöü]|[A-ZÄÖÜ]|\d+|bzw|usw|ca|evtl|ggf|vgl|inkl|Nr|Dr|Prof|St|bspw|etc|sog|max|min)\.$/;

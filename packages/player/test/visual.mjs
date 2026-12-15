@@ -1,11 +1,12 @@
 /**
  * Prüft im echten Browser, dass in keinem Schritt etwas überlappt oder aus dem Bild rutscht und
- * dass keine Netzwerkanfrage entsteht.
+ * dass keine Netzwerkanfrage entsteht: für die Beispiele auf der Zeichenfläche und für Szenen im alten Format.
  *   node test/visual.mjs [Ordner für Bilder]      (vorher: npm run build)
  */
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { EXAMPLES } from "../dist/examples.js";
+import { CLASSIC_EXAMPLES } from "../dist/examples-classic.js";
 import { launch, serveDemo, watchdog } from "../../server/test/browser.mjs";
 import { LIST, MODULES, STRESS, TABLES } from "./scenes.mjs";
 
@@ -67,6 +68,42 @@ function inspect() {
   return { out: [...new Set(out)], smallest: sizes.length ? Math.min(...sizes) : 99, scroll: document.documentElement.scrollWidth > innerWidth };
 }
 
+/** Läuft in der Seite: dasselbe für die Zeichenfläche. */
+function inspectCanvas() {
+  const shadow = window.player.element.shadowRoot;
+  const canvas = shadow.querySelector("[data-ui=canvas]");
+  const out = [];
+  if (canvas.hasAttribute("hidden")) return { out: ["Zeichenfläche ist versteckt"], smallest: 99, scroll: false, shapes: 0 };
+  if (!shadow.querySelector("[data-ui=svg]").hasAttribute("hidden")) out.push("altes Bild ist zugleich sichtbar");
+  const box = canvas.getBoundingClientRect();
+  const R = (el) => el.getBoundingClientRect();
+  const visible = (el) => {
+    for (let e = el; e && e !== canvas; e = e.parentElement) if (getComputedStyle(e).opacity === "0" || getComputedStyle(e).display === "none") return false;
+    return true;
+  };
+  const owner = (el) => el.closest(".cs")?.dataset.id ?? "?";
+  const items = [...canvas.querySelectorAll("text")].filter((t) => t.textContent.trim() && visible(t)).map((el) => ({ el, name: el.textContent.slice(0, 24), r: R(el), id: owner(el) }));
+  for (const f of canvas.querySelectorAll("foreignObject math, foreignObject .formula-raw")) if (visible(f)) items.push({ el: f, name: f.textContent.slice(0, 20), r: R(f), id: owner(f) });
+  for (const i of items) {
+    if (i.r.width === 0) continue;
+    if (i.r.left < box.left - 2 || i.r.right > box.right + 2 || i.r.top < box.top - 2 || i.r.bottom > box.bottom + 2) out.push(`ragt hinaus: ${i.id} "${i.name}"`);
+  }
+  // Texte verschiedener Formen dürfen sich nicht überdecken (Achsenbeschriftungen untereinander zählen mit).
+  const hit = (a, b, t = 2) => a.left < b.right - t && b.left < a.right - t && a.top < b.bottom - t && b.top < a.bottom - t;
+  items.forEach((a, n) => {
+    for (const b of items.slice(n + 1)) if ((a.id !== b.id || a.id.startsWith("ks")) && a.r.width && b.r.width && hit(a.r, b.r)) out.push(`Text/Text: ${a.id} "${a.name}" | ${b.id} "${b.name}"`);
+  });
+  // Formen selbst (ohne Achsen) bleiben im Bild.
+  for (const g of canvas.querySelectorAll(".cs")) {
+    if (!visible(g) || g.matches(".cs-axes, .cs-group")) continue;
+    const r = R(g);
+    if (r.width && (r.left < box.left - 4 || r.right > box.right + 4 || r.top < box.top - 4 || r.bottom > box.bottom + 4)) out.push(`Form ragt hinaus: ${g.dataset.id}`);
+  }
+  const texts = items.filter((i) => i.el.tagName === "text");
+  const sizes = texts.map((i) => parseFloat(getComputedStyle(i.el).fontSize) * i.el.getScreenCTM().a);
+  return { out: [...new Set(out)], smallest: sizes.length ? Math.min(...sizes) : 99, scroll: document.documentElement.scrollWidth > innerWidth, shapes: canvas.querySelectorAll(".cs").length };
+}
+
 const browser = await launch();
 let problems = 0;
 try {
@@ -81,8 +118,15 @@ try {
     await page.goto(demo.url);
     await page.waitForFunction(() => window.player);
     const loaded = requests.length;
-    const scenes = [...EXAMPLES.map((e) => [e.key, e.scene, e.insert]), ["stress", STRESS, null], ["liste", LIST, null], ["tabellen", TABLES, null], ["bausteine", MODULES, null]];
-    for (const [key, scene, insert] of scenes) {
+    const scenes = [
+      ...EXAMPLES.map((e) => [e.key, e.scene, e.insert, true]),
+      ...CLASSIC_EXAMPLES.map((e) => [`alt-${e.key}`, e.scene, e.insert, false]),
+      ["stress", STRESS, null, false],
+      ["liste", LIST, null, false],
+      ["tabellen", TABLES, null, false],
+      ["bausteine", MODULES, null, false],
+    ];
+    for (const [key, scene, insert, onCanvas] of scenes) {
       await page.evaluate((s) => void window.player.playScene(s), scene);
       await page.waitForTimeout(400);
       if (insert) await page.evaluate((i) => window.player.insertSteps(i.afterStepId, i.steps), insert);
@@ -91,7 +135,11 @@ try {
       for (const id of ids) {
         await page.evaluate((x) => window.player.seekTo(x), id);
         await page.waitForTimeout(90);
-        const r = await page.evaluate(inspect);
+        const r = await page.evaluate(onCanvas ? inspectCanvas : inspect);
+        if (onCanvas && !r.shapes) {
+          problems++;
+          console.log(`${width}px ${key}/${id}: nichts gezeichnet`);
+        }
         if (r.out.length || r.scroll) {
           problems++;
           console.log(`${width}px ${key}/${id}:`, r.out.join("; "), r.scroll ? "SEITLICH SCROLLBAR" : "");

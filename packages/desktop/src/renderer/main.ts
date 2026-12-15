@@ -4,6 +4,7 @@
  */
 import { elevenLabsVoice, ExplanationPlayer, PiperSpeech, WebSpeech, type PlayerState } from "@lernbegleiter/player";
 import { EXAMPLES } from "@lernbegleiter/player/examples";
+import { cleanScene } from "@lernbegleiter/player/model";
 import { createWebApi } from "./web-api.js";
 import { setupSettings } from "./settings.js";
 import { fileChip, setupAttachments, type FileKind } from "./attach.js";
@@ -505,7 +506,7 @@ EXAMPLES.forEach((example, i) => {
   b.type = "button";
   b.className = "link";
   b.textContent = example.scene.topic;
-  b.addEventListener("click", () => show({ playerId: "", topic: example.scene.topic, steps: example.scene.steps }, false));
+  b.addEventListener("click", () => show({ playerId: "", ...cleanScene(example.scene).value }, false));
   $("examples").append(...(i ? [", ", b] : [b]));
 });
 
