@@ -210,6 +210,69 @@ try {
     assert.deepEqual(log.warnings.filter((w) => w.includes("Schritt")), []);
     await page.close();
   }
+  {
+    // Abspielen, während Claude noch schreibt: Schritte kommen nach, die endgültige Fassung startet nichts neu.
+    const { page, log } = await open("delete window.speechSynthesis; Object.defineProperty(window,'SpeechSynthesisUtterance',{value:undefined})");
+    const http = EXAMPLES.find((e) => e.key === "http");
+    const steps = http.scene.steps;
+    const waitingForClaude = () => page.evaluate(() => !window.player.element.shadowRoot.querySelector("[data-ui=loading]").hidden);
+    await page.evaluate(() => {
+      window.trace = [];
+      setInterval(() => {
+        const s = window.player.getState();
+        const now = `${s.currentStepId}|${s.status}`;
+        if (now !== window.trace.at(-1)) window.trace.push(now);
+      }, 15);
+    });
+    await page.evaluate((s) => {
+      window.player.playScene({ topic: "Entsteht noch", steps: s }, { streaming: true });
+      window.player.resume();
+    }, steps.slice(0, 1));
+    assert.equal((await state(page)).status, "playing", "läuft mit dem ersten Schritt los");
+    await until(page, () => !window.player.element.shadowRoot.querySelector("[data-ui=loading]").hidden);
+    assert.equal((await state(page)).currentStepId, "s1", "wartet am Ende des ersten Schritts");
+    assert.equal((await state(page)).status, "playing");
+    await page.evaluate((s) => window.player.appendSteps(s), steps.slice(1, 3));
+    await until(page, () => window.player.getState().currentStepId === "s2");
+    assert.equal(await waitingForClaude(), false);
+    await page.evaluate((s) => window.player.endStream({ topic: "Wie ein HTTP-Request abläuft", steps: s }), steps);
+    let st = await state(page);
+    assert.equal(st.currentStepId, "s2", "die endgültige Fassung startet nicht von vorn");
+    assert.equal(st.stepCount, steps.length);
+    assert.equal(st.topic, "Wie ein HTTP-Request abläuft");
+
+    // Eine Antwort, die noch entsteht: der erste Schritt läuft, der Player wartet auf den zweiten.
+    await page.evaluate(() => window.player.pauseForAnswer());
+    const q = http.insert.steps;
+    await page.evaluate((x) => window.player.insertSteps("s2", x.slice(0, 1), { streaming: true }), q);
+    await until(page, () => window.player.getState().currentStepId === "q1" && window.player.getState().status === "playing");
+    await until(page, () => !window.player.element.shadowRoot.querySelector("[data-ui=loading]").hidden);
+    assert.equal((await state(page)).currentStepId, "q1", "wartet nach dem ersten Schritt der Antwort");
+    await page.evaluate((x) => window.player.appendInsert(x.slice(1)), q);
+    await until(page, () => window.player.getState().currentStepId === "q2");
+    await page.evaluate((x) => window.player.endInsert({ afterStepId: "s2", steps: x }), q);
+    assert.equal((await state(page)).currentStepId, "q2", "die endgültige Antwort startet nicht von vorn");
+    assert.deepEqual((await state(page)).steps.filter((x) => x.inserted).map((x) => x.id), ["q1", "q2"]);
+    await until(page, () => window.player.getState().currentStepId === "s3");
+    await until(page, () => window.player.getState().status === "ended");
+    const trace = await page.evaluate(() => window.trace.map((t) => t.split("|")[0]));
+    const order = trace.filter((t, i) => t !== trace[i - 1]);
+    console.log("Ablauf beim Schreiben:", order.join(" > "));
+    assert.deepEqual(order.filter((t) => t !== "null"), ["s1", "s2", "q1", "q2", "s3", "s4", "s5"], "jeder Schritt einmal, die Antwort mittendrin");
+
+    // Weicht die endgültige Fassung ab (selten), gilt sie, ohne Neustart und ohne Fehler.
+    await page.evaluate((s) => {
+      window.player.playScene({ topic: "Anders", steps: s.slice(0, 2) }, { streaming: true });
+      window.player.resume();
+    }, steps);
+    await page.evaluate((s) => window.player.endStream({ topic: "Anders", steps: [s[0], { ...s[1], say: "Ganz anders gesagt." }, s[2]] }), steps);
+    st = await state(page);
+    assert.equal(st.stepCount, 3);
+    assert.equal(st.currentStepId, "s1");
+    await until(page, () => window.player.getState().status === "ended");
+    assert.deepEqual(log.errors, []);
+    await page.close();
+  }
   console.log("Player-Verhalten: alles bestanden.");
 } finally {
   await browser.close();

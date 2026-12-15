@@ -60,10 +60,12 @@ async function tool(name, input) {
   const msg = `msg_${n}`;
   out({ type: "stream_event", event: { type: "message_start", message: { id: msg } } });
   out({ type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "tool_use", id, name: `mcp__lernbegleiter__${name}`, input: {} } } });
+  // In kleinen Stücken, wie Claude schreibt: der Player kann schon anfangen, bevor alles da ist.
   const json = JSON.stringify(input);
-  for (let i = 0; i < json.length; i += Math.ceil(json.length / 4)) {
-    out({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: json.slice(i, i + Math.ceil(json.length / 4)) } } });
-    await wait(60);
+  const piece = Math.max(40, Math.ceil(json.length / 120));
+  for (let i = 0; i < json.length; i += piece) {
+    out({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: json.slice(i, i + piece) } } });
+    await wait(25);
   }
   out({ type: "assistant", message: { id: msg, content: [{ type: "tool_use", id, name: `mcp__lernbegleiter__${name}`, input }] }, session_id: session });
   const r = await client.callTool({ name, arguments: input });

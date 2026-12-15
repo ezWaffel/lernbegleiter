@@ -19,9 +19,29 @@ describe("StreamParser (Ausgabe von Claude Code)", () => {
     expect(start[0]).toMatchObject({ type: "tool", phase: "start", detail: "Claude zeichnet die Erklärung" });
     const d = (json: string) => p.line(line({ type: "stream_event", event: { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: json } } }));
     expect(d('{"topic":"x","steps":[{"id":"s1","sa')).toEqual([]);
-    expect(d('y":"a"},{"id":"s2","say":"b"}')).toEqual([{ type: "tool", toolId: "t1", name: "mcp__lernbegleiter__show_explanation", phase: "progress", steps: 2 }]);
+    expect(d('y":"a"},{"id":"s2","say":"b"}').filter((e) => e.type === "tool")).toEqual([{ type: "tool", toolId: "t1", name: "mcp__lernbegleiter__show_explanation", phase: "progress", steps: 2 }]);
     const done = p.line(line({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", content: [{ type: "text", text: "ok" }], is_error: false }] } }));
     expect(done[0]).toMatchObject({ type: "tool", phase: "done", isError: false, name: "mcp__lernbegleiter__show_explanation" });
+  });
+
+  it("gibt fertige Schritte schon weiter, während Claude noch schreibt", () => {
+    const p = new StreamParser();
+    p.line(line({ type: "stream_event", event: { type: "message_start", message: { id: "m1" } } }));
+    p.line(line({ type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "t1", name: "mcp__lernbegleiter__show_explanation" } } }));
+    const d = (json: string) => p.line(line({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: json } } })).filter((e) => e.type === "draft");
+    expect(d('{"topic":"Bubble{sort}","steps":[{"id":"s1","say":"a }","draw":[{"type":"rect"')).toEqual([]);
+    expect(d(',"id":"r","x":1,"y":2,"w":3,"h":4}]}')).toEqual([{ type: "draft", toolId: "t1", tool: "show_explanation", topic: "Bubble{sort}", steps: [{ id: "s1", say: "a }", draw: [{ type: "rect", id: "r", x: 1, y: 2, w: 3, h: 4 }] }] }]);
+    expect(d(',{"id":"s2","say":"b"')).toEqual([]);
+    const two = d("}]}");
+    expect(two).toHaveLength(1);
+    expect((two[0] as { steps: unknown[] }).steps).toHaveLength(2);
+    // Eine Antwort: afterStepId und playerId kommen mit.
+    p.line(line({ type: "stream_event", event: { type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "t2", name: "mcp__lernbegleiter__insert_steps" } } }));
+    const q = p.line(line({ type: "stream_event", event: { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '{"playerId":"p1","afterStepId":"s2","steps":[{"id":"q1","say":"x"},' } } }));
+    expect(q.find((e) => e.type === "draft")).toEqual({ type: "draft", toolId: "t2", tool: "insert_steps", afterStepId: "s2", playerId: "p1", steps: [{ id: "q1", say: "x" }] });
+    // Andere Werkzeuge nicht.
+    p.line(line({ type: "stream_event", event: { type: "content_block_start", index: 2, content_block: { type: "tool_use", id: "t3", name: "mcp__lernbegleiter__get_player_state" } } }));
+    expect(p.line(line({ type: "stream_event", event: { type: "content_block_delta", index: 2, delta: { type: "input_json_delta", partial_json: '{"playerId":"p1"}' } } }))).toEqual([]);
   });
 
   it("gibt Text stückweise und am Ende vollständig weiter", () => {

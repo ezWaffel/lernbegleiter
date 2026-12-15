@@ -66,6 +66,11 @@ export type ChatEvent =
   /** Der fertige Text einer Nachricht (ersetzt die Stücke). */
   | { type: "text"; messageId: string; text: string }
   | { type: "tool"; toolId: string; name: string; phase: "start" | "progress" | "done"; steps?: number; isError?: boolean; detail?: string }
+  /**
+   * Claude schreibt gerade eine Erklärung oder Antwort: die Schritte, die schon fertig sind (alle bisherigen,
+   * roh wie von Claude). Der Player kann damit schon anfangen; die endgültige Fassung kommt danach über den Server.
+   */
+  | { type: "draft"; toolId: string; tool: "show_explanation" | "insert_steps"; topic?: string; afterStepId?: string; playerId?: string; steps: unknown[] }
   | { type: "turn-end"; ok: boolean; error?: string }
   | { type: "problem"; kind: ProblemKind; message: string };
 

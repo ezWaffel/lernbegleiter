@@ -55,6 +55,14 @@ const until = (win, f, arg, timeout = 60_000) => win.waitForFunction(f, arg, { t
   await until(win, () => window.player.getState().status === "playing", null, real ? 300_000 : 60_000);
   const s = await state(win);
   console.log(`Erklärung "${s.topic}" läuft nach ${Math.round((Date.now() - t0) / 1000)} s, ${s.stepCount} Schritte.`);
+  if (!real) assert.ok(s.stepCount < 7, `spielt schon, während Claude noch schreibt (${s.stepCount} Schritte da)`);
+  if (!real) {
+    // Die endgültige Fassung kommt dazu, ohne dass die Erklärung von vorn beginnt.
+    await until(win, () => window.player.getState().stepCount === 7, null, 60_000);
+    const after = await state(win);
+    console.log(`Endgültige Fassung übernommen: ${after.stepCount} Schritte, weiter bei ${after.currentStepId} (${after.status}).`);
+    assert.equal(after.status, "playing");
+  }
   await until(win, () => document.getElementById("state").dataset.state === "ready", null, 120_000);
   const chat = await win.locator("#messages").innerText();
   console.log("Chat:", chat.replace(/\n+/g, " | "));

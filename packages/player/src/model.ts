@@ -9,6 +9,7 @@ import type { ArrowElement, BoxElement, ElementType, LabelElement, PlotElement, 
 
 export type * from "./types.js";
 export * from "./canvas.js";
+export { readPartial, type PartialInput } from "./partial.js";
 
 export const ELEMENT_TYPES: readonly ElementType[] = ["box", "arrow", "label", "formula", "code", "table", "sequence", "plot"];
 export type IconName = keyof typeof ICON_SHAPES;

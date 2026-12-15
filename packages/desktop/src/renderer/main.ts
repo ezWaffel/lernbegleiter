@@ -75,6 +75,7 @@ function report(state: PlayerState, question?: string): void {
  * angemeldet). `autoplay`: gleich losspielen statt den Start-Knopf zu zeigen.
  */
 function show(scene: ShowScene, linked = true, autoplay = linked): void {
+  dropLive();
   playerId = linked && scene.playerId ? scene.playerId : null;
   $("welcome").hidden = true;
   $("player").hidden = false;
@@ -98,14 +99,83 @@ function sceneNote(scene: ShowScene, saved: boolean): void {
   item.append(" ", again);
 }
 
+// ---------------------------------------------------------------- Schon abspielen, während Claude schreibt
+
+/**
+ * Eine Erklärung oder Antwort, die gerade entsteht und schon läuft. `given`: wie viele von Claudes
+ * Schritten der Player schon hat. Die endgültige Fassung kommt danach über onShow bzw. onCommand.
+ */
+let live: { toolId: string; tool: "show_explanation" | "insert_steps"; given: number } | null = null;
+/** Entwürfe, die nicht mehr gespielt werden (der Nutzer hat inzwischen etwas anderes geöffnet). */
+const dropped = new Set<string>();
+
+function dropLive(): void {
+  if (!live) return;
+  dropped.add(live.toolId);
+  if (live.tool === "show_explanation") player.endStream();
+  else player.endInsert();
+  live = null;
+}
+
+function onDraft(e: Extract<ChatEvent, { type: "draft" }>): void {
+  if (dropped.has(e.toolId)) return;
+  if (live && live.toolId === e.toolId) {
+    if (e.steps.length <= live.given) return;
+    const more = e.steps.slice(live.given);
+    live.given = e.steps.length;
+    if (live.tool === "show_explanation") player.appendSteps(more);
+    else player.appendInsert(more);
+    return;
+  }
+  if (!e.steps.length) return;
+  if (e.tool === "show_explanation") {
+    dropLive();
+    playerId = null;
+    $("welcome").hidden = true;
+    $("player").hidden = false;
+    player.playScene({ topic: e.topic ?? "Erklärung", steps: e.steps }, { streaming: true });
+    player.resume();
+    live = { toolId: e.toolId, tool: e.tool, given: e.steps.length };
+    return;
+  }
+  // Eine Antwort nur in die Erklärung, zu der sie gehört, und nur hinter einen Schritt, den es gibt.
+  if (!playerId || (e.playerId && e.playerId !== playerId) || !e.afterStepId) return;
+  if (!player.getState().steps.some((x) => x.id === e.afterStepId)) return;
+  dropLive();
+  if (!player.insertSteps(e.afterStepId, e.steps, { streaming: true }).length) return;
+  live = { toolId: e.toolId, tool: e.tool, given: e.steps.length };
+  report(player.getState());
+}
+
+/** Das Werkzeug ist fertig, aber die endgültige Fassung kam nicht (Fehler): mit dem Gespielten aufhören. */
+function liveToolDone(toolId: string, failed: boolean): void {
+  if (!live || live.toolId !== toolId) return;
+  const close = () => {
+    if (live?.toolId !== toolId) return;
+    dropLive();
+  };
+  // Bei Erfolg ist die endgültige Fassung schon unterwegs; nur falls sie ausbleibt, hier abschließen.
+  if (failed) close();
+  else setTimeout(close, 3000);
+}
+
 api.onShow((scene) => {
-  show(scene);
+  if (live?.tool === "show_explanation") {
+    // Die Erklärung läuft schon: nur die endgültige Fassung übernehmen und beim Server anmelden.
+    live = null;
+    playerId = scene.playerId || null;
+    player.endStream({ topic: scene.topic, steps: scene.steps });
+    report(player.getState());
+  } else show(scene);
   sceneNote(scene, false);
 });
 
 api.onCommand((id: string, command: PlayerCommand) => {
   if (id !== playerId) return;
-  if (command.type === "insert") player.insertSteps(command.afterStepId, command.steps);
+  if (command.type === "insert" && live?.tool === "insert_steps") {
+    live = null;
+    player.endInsert({ afterStepId: command.afterStepId, steps: command.steps });
+  } else if (command.type === "insert") player.insertSteps(command.afterStepId, command.steps);
   else if (command.type === "pause_for_answer") player.pauseForAnswer();
   else player.pause();
   report(player.getState());
@@ -276,7 +346,11 @@ api.onChat((e: ChatEvent) => {
       li.textContent = e.text;
       break;
     }
+    case "draft":
+      onDraft(e);
+      break;
     case "tool": {
+      if (e.phase === "done") liveToolDone(e.toolId, e.isError === true);
       let li = tools.get(e.toolId);
       if (!li) {
         li = note(e.detail ?? "Claude arbeitet …", "tool working");
@@ -293,6 +367,7 @@ api.onChat((e: ChatEvent) => {
       break;
     }
     case "turn-end":
+      if (live) liveToolDone(live.toolId, false);
       for (const li of tools.values()) li.classList.remove("working");
       break;
     case "problem":

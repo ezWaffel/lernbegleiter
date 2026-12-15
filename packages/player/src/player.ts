@@ -4,7 +4,7 @@
  * wählt, die das braucht (Thorsten lädt einmalig sein Modell).
  */
 import { layoutVisual, findRows, isBlock, type Direction, type Layout, type LayoutOptions, type Panel } from "./layout.js";
-import { cleanScene, computeVisual, countWords, describeElement, estimateMs, insertSteps as insertInto, splitSentences } from "./model.js";
+import { cleanScene, cleanSteps, computeVisual, countWords, describeElement, estimateMs, insertSteps as insertInto, splitSentences } from "./model.js";
 import { Renderer } from "./renderer.js";
 import { canvasExtent, describeShape, planCanvas, type CanvasFrame } from "./canvas.js";
 import { CanvasRenderer } from "./canvas-renderer.js";
@@ -79,6 +79,12 @@ type PlayStep = Step & { inserted?: boolean };
 
 const rateText = (r: Rate) => `${String(r).replace(".", ",")}×`;
 
+/** Derselbe Schritt (ohne die Markierung "eingeschoben")? Beide Seiten sind gleich bereinigt. */
+function sameStep(a: PlayStep, b: Step): boolean {
+  const { inserted: _, ...rest } = a;
+  return JSON.stringify(rest) === JSON.stringify(b);
+}
+
 export class ExplanationPlayer {
   readonly element: HTMLElement;
   readonly #o: PlayerOptions;
@@ -120,6 +126,12 @@ export class ExplanationPlayer {
   #utterance: Utterance | null = null;
   #cancelWait: (() => void) | null = null;
   #askWasPlaying = false;
+  /** Claude schreibt die Szene noch: es kommen weitere Schritte (appendSteps), bis endStream. */
+  #streaming = false;
+  /** Eine Antwort, die noch entsteht: wo sie hängt und welche Schritte schon da sind. */
+  #streamInsert: { afterId: string; ids: string[] } | null = null;
+  /** Am Ende der vorhandenen Schritte angekommen, der nächste ist noch nicht fertig geschrieben. */
+  #starved = false;
   /** Schritt, dessen Quiz gerade gestellt ist. */
   #quizFor: string | null = null;
   /** Gegebene Antworten je Schritt (ab 1). */
@@ -232,9 +244,15 @@ export class ExplanationPlayer {
 
   // ---------------------------------------------------------------- Öffentliche API
 
-  /** Lädt eine Szene und zeigt den Start-Knopf. Spielt nie von selbst los. Gibt Warnungen zurück. */
-  playScene(scene: unknown): string[] {
+  /**
+   * Lädt eine Szene und zeigt den Start-Knopf. Spielt nie von selbst los. Gibt Warnungen zurück.
+   * `streaming`: Claude schreibt noch; weitere Schritte kommen mit appendSteps, das Ende mit endStream.
+   */
+  playScene(scene: unknown, options: { streaming?: boolean } = {}): string[] {
     const { value, warnings } = cleanScene(scene);
+    this.#streaming = Boolean(options.streaming) && value.steps.length > 0;
+    this.#streamInsert = null;
+    this.#setStarved(false);
     this.#halt();
     this.#renderer.clear();
     this.#canvas.clear();
@@ -276,7 +294,7 @@ export class ExplanationPlayer {
    * Schiebt Schritte hinter `afterId` ein. Läuft oder steht die Erklärung, springt der Player zur
    * Antwort und macht danach dort weiter, wo er war. Vor dem Start wird nur eingefügt.
    */
-  insertSteps(afterId: string, steps: unknown): string[] {
+  insertSteps(afterId: string, steps: unknown, options: { streaming?: boolean } = {}): string[] {
     if (this.#index < 0) {
       this.#warn("insertSteps: Es ist keine Szene geladen.");
       return [];
@@ -285,6 +303,9 @@ export class ExplanationPlayer {
     const r = insertInto(this.#steps, afterId, steps, here.id);
     r.warnings.forEach((w) => this.#warn(w));
     if (!r.insertedIds.length) return [];
+    // Eine neue Antwort beendet eine, die noch entstand (deren Schritte bleiben, wie sie sind).
+    this.#streamInsert = options.streaming ? { afterId: r.afterId ?? afterId, ids: [...r.insertedIds] } : null;
+    this.#setStarved(false);
     const fresh = new Set(r.insertedIds);
     const started = this.#status === "playing" || this.#status === "paused" || this.#status === "ended";
     const oldIndex = this.#index;
@@ -318,6 +339,106 @@ export class ExplanationPlayer {
     }
     this.#paint();
     return r.insertedIds;
+  }
+
+  /** Hängt Schritte an eine Szene, die noch entsteht (nach playScene mit streaming). */
+  appendSteps(steps: unknown): string[] {
+    if (!this.#streaming || this.#index < 0) return [];
+    return this.#append(steps);
+  }
+
+  /**
+   * Die Szene ist fertig geschrieben. `final`: die endgültige Fassung (wie der Server sie bereinigt hat).
+   * Stimmt sie mit dem Gespielten überein, läuft alles einfach weiter; sonst gilt die endgültige Fassung,
+   * ohne dass der Player von vorn beginnt.
+   */
+  endStream(final?: { topic?: unknown; steps?: unknown }): void {
+    const wasStreaming = this.#streaming;
+    this.#streaming = false;
+    if (final && this.#index >= 0) {
+      if (typeof final.topic === "string" && final.topic.trim()) this.#topic = final.topic.trim();
+      const { value } = cleanSteps(final.steps);
+      const mine = this.#steps.filter((s) => !s.inserted);
+      const same = mine.length <= value.length && mine.every((s, i) => sameStep(s, value[i]!));
+      if (same) {
+        if (value.length > mine.length) this.#append(value.slice(mine.length), true);
+      } else if (value.length) {
+        // Anders als gespielt (selten): die endgültige Fassung übernehmen, an derselben Stelle weiter.
+        const currentId = this.#steps[this.#index]?.id;
+        this.#steps = value;
+        this.#streamInsert = null;
+        this.#return = null;
+        this.#tailOf = null;
+        const at = value.findIndex((s) => s.id === currentId);
+        this.#index = at >= 0 ? at : Math.min(this.#index, value.length - 1);
+        this.#buildMarks();
+        void this.#replan(false);
+      }
+    }
+    if (wasStreaming || final) this.#feed();
+    this.#paint();
+  }
+
+  /** Hängt weitere Schritte an eine Antwort, die noch entsteht (nach insertSteps mit streaming). */
+  appendInsert(steps: unknown): string[] {
+    const si = this.#streamInsert;
+    if (!si || this.#index < 0) return [];
+    const lastId = si.ids.at(-1)!;
+    const here = this.#steps[this.#index]!;
+    const r = insertInto(this.#steps, lastId, steps, lastId);
+    r.warnings.forEach((w) => this.#warn(w));
+    if (!r.insertedIds.length) return [];
+    const fresh = new Set(r.insertedIds);
+    this.#steps = r.steps.map((s) => (fresh.has(s.id) ? { ...s, inserted: true } : s));
+    this.#index = this.#steps.findIndex((s) => s.id === here.id);
+    si.ids.push(...r.insertedIds);
+    // Zurück geht es erst nach dem letzten Schritt der Antwort.
+    if (this.#return && this.#return.after === lastId) this.#return = { ...this.#return, after: si.ids.at(-1)! };
+    this.#buildMarks();
+    void this.#replan(false).then(() => this.#feed());
+    this.#paint();
+    return r.insertedIds;
+  }
+
+  /**
+   * Die Antwort ist fertig geschrieben. `final`: die endgültige Fassung (Befehl des Servers). Passt sie
+   * zum Gespielten, geht es einfach weiter; sonst ersetzt sie die vorläufigen Schritte.
+   */
+  endInsert(final?: { afterStepId: string; steps: unknown }): string[] {
+    const si = this.#streamInsert;
+    this.#streamInsert = null;
+    if (!si) {
+      if (final) return this.insertSteps(final.afterStepId, final.steps);
+      return [];
+    }
+    if (final) {
+      const { value } = cleanSteps(final.steps);
+      const drafted = si.ids.map((id) => this.#steps.find((s) => s.id === id)).filter((s): s is PlayStep => Boolean(s));
+      const same = final.afterStepId === si.afterId && drafted.length <= value.length && drafted.every((s, i) => sameStep(s, value[i]!) && s.id === value[i]!.id);
+      if (same) {
+        if (value.length > drafted.length) {
+          this.#streamInsert = si;
+          this.appendInsert(value.slice(drafted.length));
+          this.#streamInsert = null;
+        }
+      } else {
+        // Die vorläufigen Schritte weg, die endgültigen an ihre Stelle. Das Ziel danach bleibt dasselbe.
+        const back = this.#return;
+        const gone = new Set(si.ids);
+        const currentId = this.#steps[this.#index]?.id;
+        this.#steps = this.#steps.filter((s) => !gone.has(s.id));
+        const at = this.#steps.findIndex((s) => s.id === (currentId && !gone.has(currentId) ? currentId : si.afterId));
+        this.#index = Math.max(0, at);
+        this.#return = null;
+        this.#setStarved(false);
+        const ids = this.insertSteps(final.afterStepId, final.steps);
+        if (back && ids.length) this.#return = { ...back, after: ids.at(-1)! };
+        return ids;
+      }
+    }
+    this.#feed();
+    this.#paint();
+    return si.ids;
   }
 
   pause(): void {
@@ -506,6 +627,7 @@ export class ExplanationPlayer {
   #go(index: number, play: boolean): void {
     if (index < 0 || index >= this.#steps.length) return;
     this.#halt();
+    this.#setStarved(false);
     this.#index = index;
     this.#tailOf = null;
     this.#status = play ? "playing" : "paused";
@@ -594,6 +716,11 @@ export class ExplanationPlayer {
 
   #advance(): void {
     const here = this.#steps[this.#index]!;
+    // Die Antwort entsteht noch: auf ihren nächsten Schritt warten, bevor es zurückgeht.
+    if (this.#streamInsert && here.id === this.#streamInsert.ids.at(-1) && !this.#tailOf) {
+      this.#setStarved(true);
+      return;
+    }
     const back = this.#return;
     if (back && back.after === here.id && !this.#tailOf) {
       this.#return = null;
@@ -626,12 +753,48 @@ export class ExplanationPlayer {
       }
     }
     if (this.#index >= this.#steps.length - 1) {
+      if (this.#streaming) {
+        // Claude schreibt den nächsten Schritt noch.
+        this.#setStarved(true);
+        return;
+      }
       this.#status = "ended";
       this.#tailOf = null;
       this.#paint();
       return;
     }
     this.#go(this.#index + 1, true);
+  }
+
+  /** Hängt bereinigte Schritte ans Ende der Szene. */
+  #append(steps: unknown, clean = false): string[] {
+    const { value, warnings } = clean ? { value: steps as Step[], warnings: [] } : cleanSteps(steps, this.#steps.map((s) => s.id));
+    warnings.forEach((w) => this.#warn(w));
+    if (!value.length) return [];
+    this.#steps = [...this.#steps, ...value];
+    this.#buildMarks();
+    void this.#replan(false).then(() => this.#feed());
+    this.#paint();
+    return value.map((s) => s.id);
+  }
+
+  /** Wartet der Player auf einen Schritt, der jetzt da ist (oder auf einen, der nicht mehr kommt)? Dann weiter. */
+  #feed(): void {
+    if (!this.#starved || this.#destroyed) return;
+    const here = this.#steps[this.#index];
+    if (!here) return;
+    const stillWaiting = this.#streamInsert ? here.id === this.#streamInsert.ids.at(-1) : this.#streaming && this.#index >= this.#steps.length - 1;
+    if (stillWaiting) return;
+    this.#setStarved(false);
+    if (this.#status === "playing") this.#advance();
+    else this.#paint();
+  }
+
+  #setStarved(on: boolean): void {
+    if (this.#starved === on) return;
+    this.#starved = on;
+    this.#loading(on ? "Claude schreibt den nächsten Schritt …" : null);
+    this.#paint();
   }
 
   #sleep(ms: number): Promise<void> {

@@ -4,6 +4,7 @@
  * angemeldet ist - die App selbst braucht keinen API-Schlüssel.
  */
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { readPartial } from "@lernbegleiter/player/model";
 import type { ChatEvent, ProblemKind } from "../shared.js";
 import type { Resolved } from "./connections.js";
 import { spawnSpec } from "./locate.js";
@@ -64,7 +65,7 @@ type Json = Record<string, any>;
 export class StreamParser {
   #messageId = "";
   readonly #toolNames = new Map<string, string>();
-  readonly #toolInput = new Map<number, { id: string; json: string; steps: number }>();
+  readonly #toolInput = new Map<number, { id: string; tool: string; json: string; steps: number; drafted: number }>();
   sessionId = "";
   mcpConnected: boolean | null = null;
 
@@ -92,14 +93,32 @@ export class StreamParser {
         else if (e.type === "content_block_start" && e.content_block?.type === "tool_use") {
           const { id, name } = e.content_block as { id: string; name: string };
           this.#toolNames.set(id, name);
-          this.#toolInput.set(e.index, { id, json: "", steps: 0 });
+          this.#toolInput.set(e.index, { id, tool: name.replace(`mcp__${SERVER_NAME}__`, ""), json: "", steps: 0, drafted: 0 });
           out.push({ type: "tool", toolId: id, name, phase: "start", detail: toolLabel(name) });
         } else if (e.type === "content_block_delta") {
           if (e.delta?.type === "text_delta") out.push({ type: "text-delta", messageId: this.#messageId, text: e.delta.text });
           else if (e.delta?.type === "input_json_delta") {
             const t = this.#toolInput.get(e.index);
             if (t) {
-              t.json += e.delta.partial_json ?? "";
+              const piece = String(e.delta.partial_json ?? "");
+              t.json += piece;
+              // Ist ein Schritt fertig geworden (endet mit "}"), bekommt der Player ihn sofort.
+              if (piece.includes("}") && (t.tool === "show_explanation" || t.tool === "insert_steps")) {
+                const draft = readPartial(t.json, "steps");
+                if (draft.items.length > t.drafted) {
+                  t.drafted = draft.items.length;
+                  const { topic, afterStepId, playerId } = draft.strings;
+                  out.push({
+                    type: "draft",
+                    toolId: t.id,
+                    tool: t.tool,
+                    steps: draft.items,
+                    ...(topic ? { topic } : {}),
+                    ...(afterStepId ? { afterStepId } : {}),
+                    ...(playerId ? { playerId } : {}),
+                  });
+                }
+              }
               // Wie viele Schritte sind schon geschrieben? Jeder hat genau ein "say".
               const steps = (t.json.match(/"say"\s*:/g) ?? []).length;
               if (steps !== t.steps) {
