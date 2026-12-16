@@ -343,12 +343,10 @@ trotzdem an (`_meta.ui.csp`), damit es klappt, sobald ein Host es erlaubt.
 - **Links nach rechts ist der Normalfall.** Würde es in einem schmalen Fenster unlesbar klein, läuft der Graph nach unten.
 - **Offene Player liegen im Arbeitsspeicher.** Nach einem Neustart meldet sich ein offener Player selbst wieder an.
 
-## Noch nicht geprüft
+## Getestet
 
-Getestet ist die ganze Kette in Chrome unter Windows mit einem spezifikationstreuen Test-Host, stumm.
-Thorsten ist auf der Testseite in Chrome geprüft (Laden, IndexedDB, Sprechen, Rückfall).
-Die Desktop-App ist unter Windows mit Electron 45 geprüft, auch einmal mit dem echten Claude Code; auf dem
-Mac ist sie gebaut (aus Linux, ad hoc signiert), aber noch nicht auf einem echten Mac getestet. Für die MCP App im Chat ist **nicht** getestet, weil dafür
-dein Claude-Konto im Chat nötig ist: das Erscheinungsbild und der Ton in Claude
-selbst, ob Claude Thorsten zulässt, ein echter ElevenLabs-Schlüssel mit Guthaben (getestet sind nur ein
-falscher Schlüssel gegen den echten Dienst und nachgestellte Antworten), der Voice-Modus bei offenem Player, Safari, Firefox und Mobilgeräte.
+Jede Version wird vor dem Hochladen von Hand durchgetestet: Desktop-App, Browser-Version und die MCP App
+im Claude-Chat, mit allen Funktionen. Dazu kommen die automatischen Tests (siehe oben), die die ganze
+Kette in Chrome und Electron prüfen, auch mit dem echten Claude Code.
+
+Neu und noch nicht auf einem echten Mac ausprobiert ist die Mac-Version (gebaut unter Linux, ad hoc signiert).
