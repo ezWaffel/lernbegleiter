@@ -42,8 +42,23 @@ npm run desktop:package      # baut ein eigenständiges Programm in release/
 
 Nach `npm run desktop:package` liegt unter Windows `release/Lernbegleiter-win32-x64/Lernbegleiter.exe`
 bereit (der ganze Ordner gehört dazu, etwa 360 MB). Das Programm ist nicht signiert, Windows fragt beim
-ersten Start deshalb womöglich nach. Auf dem Mac entsteht `release/Lernbegleiter-darwin-arm64`, wenn du
-es dort baust.
+ersten Start deshalb womöglich nach.
+
+Für ein anderes System gibst du es an, zum Beispiel für den Mac (Apple-Chip bzw. Intel):
+
+```bash
+cd packages/desktop
+node scripts/package.mjs --platform=darwin --arch=arm64
+node scripts/package.mjs --platform=darwin --arch=x64
+sh scripts/sign-mac.sh ../../release/Lernbegleiter-darwin-arm64/Lernbegleiter.app
+```
+
+Die Mac-App muss danach ad hoc signiert werden (`scripts/sign-mac.sh`), sonst startet sie auf Macs mit
+Apple-Chip nicht. Auf dem Mac nimmt das Skript `codesign`, unter Linux `rcodesign`
+(`cargo install apple-codesign`). Packen mit `zip -ry`, damit die Verknüpfungen in der App erhalten bleiben.
+Ohne Apple-Entwicklerkonto ist die App nicht beglaubigt: Beim ersten Öffnen meldet macOS, dass es die App
+nicht prüfen kann. Dann unter Systemeinstellungen › Datenschutz & Sicherheit „Dennoch öffnen“ wählen.
+Die App braucht macOS 13 oder neuer.
 
 ### So funktioniert sie
 
@@ -313,6 +328,7 @@ trotzdem an (`_meta.ui.csp`), damit es klappt, sobald ein Host es erlaubt.
 - **Online-Stimmen nur, wenn sie "Natural" heißen.** Andere Online-Stimmen würden den Text ohne Gewinn
   ins Netz schicken. Fehlt eine deutsche Stimme, läuft die Erklärung stumm mit Untertiteln und sagt das
   einmal. Unter Windows lässt sich eine Stimme unter Einstellungen > Zeit und Sprache > Sprachausgabe nachinstallieren.
+  Auf dem Mac unter Systemeinstellungen > Bedienungshilfen > Gesprochene Inhalte > Systemstimme.
 - **Thorsten im Detail.** vits-web würde für jeden Satz das 63-MB-Modell neu einlesen und im Origin Private
   File System speichern. Der Player lenkt diesen Speicher auf IndexedDB um und hält das Modell nach dem
   ersten Satz im Speicher. Die nächsten Sätze rechnet er schon, während der aktuelle läuft.
@@ -332,7 +348,7 @@ trotzdem an (`_meta.ui.csp`), damit es klappt, sobald ein Host es erlaubt.
 Getestet ist die ganze Kette in Chrome unter Windows mit einem spezifikationstreuen Test-Host, stumm.
 Thorsten ist auf der Testseite in Chrome geprüft (Laden, IndexedDB, Sprechen, Rückfall).
 Die Desktop-App ist unter Windows mit Electron 45 geprüft, auch einmal mit dem echten Claude Code; auf dem
-Mac ist sie nicht gebaut und nicht getestet. Für die MCP App im Chat ist **nicht** getestet, weil dafür
+Mac ist sie gebaut (aus Linux, ad hoc signiert), aber noch nicht auf einem echten Mac getestet. Für die MCP App im Chat ist **nicht** getestet, weil dafür
 dein Claude-Konto im Chat nötig ist: das Erscheinungsbild und der Ton in Claude
 selbst, ob Claude Thorsten zulässt, ein echter ElevenLabs-Schlüssel mit Guthaben (getestet sind nur ein
 falscher Schlüssel gegen den echten Dienst und nachgestellte Antworten), der Voice-Modus bei offenem Player, Safari, Firefox und Mobilgeräte.

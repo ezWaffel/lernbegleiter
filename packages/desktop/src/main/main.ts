@@ -17,7 +17,9 @@ const send = (channel: string, ...args: unknown[]) => {
 };
 
 async function boot(): Promise<void> {
-  Menu.setApplicationMenu(null);
+  // Windows und Linux brauchen keine Menüleiste. Auf dem Mac hängen aber Kopieren, Einfügen,
+  // Rückgängig und Beenden (⌘C, ⌘V, ⌘Z, ⌘Q) am App-Menü: ohne Menü gingen sie im Textfeld nicht.
+  Menu.setApplicationMenu(process.platform === "darwin" ? Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }, { role: "windowMenu" }]) : null);
   // Der Player braucht keine Kamera, kein Mikrofon, nichts dergleichen.
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, done) => done(false));
 
